@@ -1,0 +1,64 @@
+# 404Link protocol
+
+A computer tells a hub (an Android screen in the same network) which song it plays. The hub shows it with its lyrics and sends its
+buttons back. Everything is [Open Sound Control 1.0](https://opensoundcontrol.stanford.edu/spec-1_0.html) over UDP, one message per
+packet, no bundles. Any OSC program can read the messages; only a paired one can write them.
+
+- The hub listens on port **49334** and announces itself by mDNS as `_osc._udp` with the TXT record `hub=1`.
+- Types: `i` int32, `h` int64, `f` float32, `s` string (UTF-8), `b` blob. Times are milliseconds unless said otherwise.
+- `HMAC(key, a, b…)` is HMAC-SHA256 over the parts one after the other. Public keys are P-256 in DER (SubjectPublicKeyInfo).
+
+## Signed messages
+
+After pairing every message carries two more values at its end: a count (`h`) that goes up with every message of that side, and a
+blob of 16 bytes: the first half of `HMAC(key, packet)`, over the packet up to and without this blob and its length (4 + 16 bytes). A
+receiver drops a message whose signature is wrong or whose count is not higher than the last one.
+
+Titles are **not encrypted**. Don't use this for anything that others in the network must not read.
+
+## Pairing
+
+The hub shows six digits, or four suits out of `♠♥♦♣`, for two minutes. It takes one computer, and 5 tries (3 with suits).
+
+| Message | From | Values |
+|---|---|---|
+| `/hub/pair/start` | computer | |
+| `/hub/pair/key` | hub | its public key `b`, length of the code `i` (6 or 4) |
+| `/hub/pair/enter` | computer | its public key `b`, its id `s` (a UUID), its name `s`, proof `b` |
+| `/hub/pair/done` | hub | proof `b` |
+| `/hub/pair/wrong` | hub | tries left `i` |
+| `/hub/pair/closed` | hub | no code is shown now |
+
+    shared   = ECDH (P-256)
+    pairKey  = HMAC(shared, "hub pair", hub's public key, computer's public key)
+    proof    = HMAC(pairKey, "computer" or "hub", code)
+    key      = HMAC(pairKey, "key", code)          kept by both
+
+Known limit: somebody who can change packets in the network at the very moment of pairing can try all codes and get in between.
+
+## Session
+
+| Message | From | Values | Signed with |
+|---|---|---|---|
+| `/hub/hello` | computer | id `s`, 16 random bytes `b` | `key`, count 0 |
+| `/hub/welcome` | hub | 16 random bytes `b`, those of the hello `b` | `key`, count 0 |
+| `/hub/stranger` | hub | the id is not paired (any more) | – |
+| `/hub/again` | hub | there is no session, say hello again | – |
+
+    session     = HMAC(key, "session", computer's bytes, hub's bytes)
+    to the hub  = HMAC(session, "to hub")
+    to computer = HMAC(session, "to computer")
+
+The session counts from the computer's first signed message on. Both sides forget it after 16 s of silence.
+
+| Message | From | Values |
+|---|---|---|
+| `/hub/alive` | computer | every 5 s; the hub answers with the same |
+| `/hub/song` | computer | title `s`, artist `s`, album `s`, length `i`, cover id `i` (0: none), buttons `s` (of `seek,next,previous`) |
+| `/hub/place` | computer | `playing` or `paused` `s`, speed `f`, place in the song `i`; on every change and every 5 s |
+| `/hub/quiet` | computer | nothing plays |
+| `/hub/bye` | computer | |
+| `/hub/song/need` | hub | send song and place again |
+| `/hub/cover/need` | hub | cover id `i`, first missing piece `i` |
+| `/hub/cover` | computer | cover id `i`, piece `i`, number of pieces `i`, up to 1200 bytes of the JPEG `b` (at most 500 pieces, 1280 px) |
+| `/hub/do` | hub | `play`, `pause`, `next`, `previous` or `seek` `s`, where to `i` (only for `seek`) |

@@ -1,0 +1,280 @@
+import CryptoKit
+import Foundation
+import Network
+
+struct Song: Equatable {
+    var title = "", artist = "", album = ""
+    var duration = 0.0
+    var cover: Data?
+    /// Buttons that work besides play and pause: "seek", "next", "previous".
+    var can: [String] = []
+
+    var coverId: Int32 { cover.map { SHA256.hash(data: $0).prefix(4).reduce(Int32(0)) { $0 << 8 | Int32($1) } | 1 } ?? 0 }
+}
+
+/// Where the song is: at `position` seconds at `since`, going on at `speed` while it plays.
+struct Place {
+    var playing = false, speed = 1.0, position = 0.0, since = Date()
+    var now: Double { max(0, position + (playing ? Date().timeIntervalSince(since) * speed : 0)) }
+}
+
+/// The hub in this network: finds it, pairs with it and tells it what plays. Everything on the main queue.
+final class Link: ObservableObject {
+    struct Hub: Identifiable, Equatable {
+        let name: String, endpoint: NWEndpoint
+        var id: String { name }
+    }
+    struct Paired: Codable { var id: String, hub: String, key: Data }
+    enum Pairing: Equatable { case none, asking, code(length: Int), checking, wrong(left: Int), failed }
+
+    static let suits = ["♠", "♥", "♦", "♣"]
+    private static let piece = 1200, silent = 16.0, tick = 2.0, alive = 5.0
+
+    @Published private(set) var hubs: [Hub] = []
+    @Published private(set) var paired: Paired?
+    @Published private(set) var isConnected = false
+    @Published private(set) var isStranger = false
+    @Published private(set) var pairing = Pairing.none
+    /// What a button on the hub asks for: "play", "pause", "next", "previous", "seek" (seconds).
+    var pressed: (String, Double) -> Void = { _, _ in }
+
+    private let store: URL
+    private var browser: NWBrowser?
+    private var connection: NWConnection?, pairConnection: NWConnection?
+    private var pairHub: Hub?, pairKeys: P256.KeyAgreement.PrivateKey?, hubKey = Data(), pairKey = Data(), pairCode = ""
+    private var nonce = Data(), keyOut: Data?, keyIn = Data(), lastOut: Int64 = 0, lastIn: Int64 = 0
+    private var heard = Date.distantPast, toldAlive = Date.distantPast, greeted = Date.distantPast
+    private var song: Song?, place = Place(), sendingCover = 0
+
+    init(store: URL) {
+        self.store = store
+        paired = (try? Data(contentsOf: store)).flatMap { try? JSONDecoder().decode(Paired.self, from: $0) }
+    }
+
+    func start() {
+        browse()
+        Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in self?.look() }
+    }
+
+    private func browse() {
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_osc._udp", domain: nil), using: .udp)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            self?.hubs = results.compactMap { result in // other programs announce _osc._udp too
+                guard case .bonjour(let text) = result.metadata, text["hub"] == "1", case .service(let name, _, _, _) = result.endpoint else { return nil }
+                return Hub(name: name, endpoint: result.endpoint)
+            }.sorted { $0.name < $1.name }
+            self?.look()
+        }
+        browser.stateUpdateHandler = { [weak self] state in
+            guard case .failed = state else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.tick) { self?.browse() }
+        }
+        browser.start(queue: .main)
+        self.browser = browser
+    }
+
+    // MARK: Music
+
+    func tell(_ song: Song?, _ place: Place) {
+        let isOther = song != self.song
+        self.song = song
+        self.place = place
+        guard song != nil else { return send("/hub/quiet") }
+        if isOther { tellSong() }
+        tellPlace()
+    }
+
+    private func tellSong() {
+        guard let song else { return }
+        send("/hub/song", [.text(cut(song.title)), .text(cut(song.artist)), .text(cut(song.album)), .int(millis(song.duration)),
+                           .int(song.coverId), .text(song.can.joined(separator: ","))])
+    }
+
+    private func tellPlace() {
+        guard song != nil else { return }
+        send("/hub/place", [.text(place.playing ? "playing" : "paused"), .float(Float(place.speed)), .int(millis(place.now))])
+    }
+
+    /// From this piece on, a few at a time: all at once some would get lost.
+    private func tellCover(_ id: Int, from first: Int) {
+        guard let song, let cover = song.cover, Int(song.coverId) == id else { return }
+        sendingCover += 1
+        let turn = sendingCover, count = (cover.count + Self.piece - 1) / Self.piece
+        func next(_ index: Int) {
+            guard turn == sendingCover, index < count else { return }
+            for one in index..<min(count, index + 8) {
+                send("/hub/cover", [.int(Int32(id)), .int(Int32(one)), .int(Int32(count)),
+                                    .blob(Data(cover.dropFirst(one * Self.piece).prefix(Self.piece)))])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { next(index + 8) }
+        }
+        next(max(0, first))
+    }
+
+    private func cut(_ text: String) -> String { String(text.prefix(200)) }
+    private func millis(_ seconds: Double) -> Int32 { seconds.isFinite ? Int32(max(0, min(seconds * 1000, 2e9))) : 0 }
+
+    // MARK: Connection
+
+    private func look() {
+        guard let paired else { return }
+        if isConnected, Date().timeIntervalSince(heard) > Self.silent { lose() }
+        if isConnected {
+            guard Date().timeIntervalSince(toldAlive) >= Self.alive else { return }
+            toldAlive = Date()
+            send("/hub/alive")
+            tellPlace()
+            return
+        }
+        guard let hub = hubs.first(where: { $0.name == paired.hub }), Date().timeIntervalSince(greeted) >= 1 else { return }
+        greeted = Date()
+        if connection == nil { connection = open(hub.endpoint) { [weak self] in self?.take($0) } failed: { [weak self] in self?.lose() } }
+        nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+        connection?.send(content: Osc.sign(paired.key, 0, "/hub/hello", [.text(paired.id), .blob(nonce)]), completion: .idempotent)
+    }
+
+    private func lose() {
+        connection?.cancel()
+        connection = nil
+        keyOut = nil
+        isConnected = false
+    }
+
+    private func open(_ endpoint: NWEndpoint, _ take: @escaping (Data) -> Void, failed: @escaping () -> Void) -> NWConnection {
+        let connection = NWConnection(to: endpoint, using: .udp)
+        func receive() {
+            connection.receiveMessage { data, _, _, error in
+                if let data { take(data) }
+                if error == nil { receive() }
+            }
+        }
+        connection.stateUpdateHandler = { if case .failed = $0 { failed() } }
+        connection.start(queue: .main)
+        receive()
+        return connection
+    }
+
+    private func send(_ address: String, _ values: [Osc.Value] = []) {
+        guard let keyOut else { return }
+        lastOut += 1
+        connection?.send(content: Osc.sign(keyOut, lastOut, address, values), completion: .idempotent)
+    }
+
+    private func take(_ data: Data) {
+        guard let message = try? Osc(data), let paired else { return }
+        switch message.address {
+        case "/hub/again": // the hub was started anew and does not know the session
+            keyOut = nil
+            isConnected = false
+            look()
+            return
+        case "/hub/stranger":
+            isStranger = !isConnected
+            return
+        case "/hub/welcome":
+            guard Osc.isSigned(paired.key, data), let theirs = message.blob(0), message.blob(1) == nonce else { return }
+            let session = Osc.mac(paired.key, Data("session".utf8), nonce, theirs)
+            keyOut = Osc.mac(session, Data("to hub".utf8))
+            keyIn = Osc.mac(session, Data("to computer".utf8))
+            lastOut = 0
+            lastIn = 0
+            heard = Date()
+            isConnected = true
+            isStranger = false
+            send("/hub/alive")
+            tellSong()
+            tellPlace()
+            return
+        default: break
+        }
+        guard isConnected, Osc.isSigned(keyIn, data), let count = message.count, count > lastIn else { return }
+        lastIn = count
+        heard = Date()
+        switch message.address {
+        case "/hub/song/need": tellSong(); tellPlace()
+        case "/hub/cover/need": tellCover(message.int(0) ?? 0, from: message.int(1) ?? 0)
+        case "/hub/do": pressed(message.text(0) ?? "", Double(message.int(1) ?? 0) / 1000)
+        default: break
+        }
+    }
+
+    // MARK: Pairing
+
+    func pair(_ hub: Hub) {
+        endPairing()
+        pairing = .asking
+        pairHub = hub
+        pairKeys = P256.KeyAgreement.PrivateKey()
+        pairConnection = open(hub.endpoint) { [weak self] in self?.takePairing($0) } failed: { [weak self] in self?.pairing = .failed }
+        pairConnection?.send(content: Osc.pack("/hub/pair/start"), completion: .idempotent)
+        giveUp(while: .asking)
+    }
+
+    func endPairing() {
+        pairConnection?.cancel()
+        pairConnection = nil
+        pairKeys = nil
+        pairing = .none
+    }
+
+    /// Six digits or four of `suits`, as the hub shows them.
+    func enter(_ code: String) {
+        guard let pairKeys, let theirs = try? P256.KeyAgreement.PublicKey(derRepresentation: hubKey),
+              let shared = try? pairKeys.sharedSecretFromKeyAgreement(with: theirs) else { return pairing = .failed }
+        let ours = pairKeys.publicKey.derRepresentation
+        pairCode = code
+        pairKey = Osc.mac(shared.withUnsafeBytes { Data($0) }, Data("hub pair".utf8), hubKey, ours)
+        pairing = .checking
+        pairConnection?.send(content: Osc.pack("/hub/pair/enter", [.blob(ours), .text(ownId), .text(Host.current().localizedName ?? "Mac"), .blob(proof("computer"))]),
+                             completion: .idempotent)
+        giveUp(while: .checking)
+    }
+
+    private lazy var ownId = paired?.id ?? UUID().uuidString
+
+    private func proof(_ who: String) -> Data { Osc.mac(pairKey, Data(who.utf8), Data(pairCode.utf8)) }
+
+    private func giveUp(while state: Pairing) {
+        let connection = pairConnection
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if let self, pairing == state, pairConnection === connection { pairing = .failed }
+        }
+    }
+
+    private func takePairing(_ data: Data) {
+        guard let message = try? Osc(data), let hub = pairHub else { return }
+        switch message.address {
+        case "/hub/pair/key":
+            guard pairing == .asking, let key = message.blob(0), let length = message.int(1) else { return }
+            hubKey = key
+            pairing = .code(length: length)
+        case "/hub/pair/wrong": pairing = (message.int(0) ?? 0) > 0 ? .wrong(left: message.int(0)!) : .failed
+        case "/hub/pair/closed": pairing = .failed
+        case "/hub/pair/done":
+            guard pairing == .checking, message.blob(0) == proof("hub") else { return pairing = .failed }
+            save(Paired(id: ownId, hub: hub.name, key: proof("key")))
+            endPairing()
+            lose()
+            greeted = .distantPast
+            look()
+        default: break
+        }
+    }
+
+    private func save(_ new: Paired?) {
+        paired = new
+        isStranger = false
+        guard let new, let data = try? JSONEncoder().encode(new) else {
+            try? FileManager.default.removeItem(at: store)
+            return
+        }
+        try? FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: store.path, contents: data, attributes: [.posixPermissions: 0o600])
+    }
+
+    func forget() {
+        send("/hub/bye")
+        lose()
+        save(nil)
+    }
+}
