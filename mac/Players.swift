@@ -1,47 +1,122 @@
-import Foundation
+import AppKit
 
-/// What Apple Music and Spotify announce to every program on the Mac when a song starts, pauses or ends. Needs no permission.
-/// ponytail: Apple Music does not say where in the song it is, so a jump inside a song is not noticed; no covers, no buttons, no browsers.
+/// What plays on this Mac, in any app or browser. macOS tells it only to its own programs, so its perl loads a helper that prints
+/// it (mediaremote-adapter, see its ORIGIN and LICENSE).
 final class Players {
-    private let changed: (Song?, Place) -> Void
-    private var song: Song?, place = Place(), from = ""
+    /// Things without an album too: videos, streams, podcasts.
+    static let videosKey = "videos"
 
-    init(changed: @escaping (Song?, Place) -> Void) {
-        self.changed = changed
-        for name in ["com.apple.Music.playerInfo", "com.spotify.client.PlaybackStateChanged"] {
-            DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] in self?.take(name, $0.userInfo ?? [:]) }
+    private let changed: (Song?, Place) -> Void
+    private var stream: Process?, unread = Data(), known: [String: Any] = [:]
+    private var artwork = "", cover: Data?
+
+    init(changed: @escaping (Song?, Place) -> Void) { self.changed = changed }
+
+    func start() {
+        let pipe = Pipe()
+        guard let process = Self.adapter(["stream", "--micros", "--debounce=80"], output: pipe) else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.start() }
+            return
+        }
+        stream = process
+        unread = Data()
+        known = [:]
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] file in
+            let data = file.availableData
+            if data.isEmpty { file.readabilityHandler = nil }
+            DispatchQueue.main.async { self?.read(data) }
+        }
+        process.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.start() }
         }
     }
 
-    func take(_ player: String, _ info: [AnyHashable: Any]) {
-        let state = info["Player State"] as? String ?? "", playing = state == "Playing"
-        guard playing || player == from else { return } // one that is paused says nothing about the one that plays
-        guard let title = info["Name"] as? String, !title.isEmpty, state != "Stopped" else {
-            song = nil
-            from = ""
-            return changed(nil, Place())
+    func stop() {
+        stream?.terminationHandler = nil
+        stream?.terminate()
+    }
+
+    /// A button pressed on the hub.
+    func press(_ what: String, _ position: Double) {
+        let commands = ["play": "0", "pause": "1", "next": "4", "previous": "5"]
+        if let command = commands[what] { Self.adapter(["send", command]) }
+        if what == "seek" { Self.adapter(["seek", String(Int(max(0, position) * 1_000_000))]) }
+    }
+
+    @discardableResult
+    private static func adapter(_ arguments: [String], output: Pipe? = nil) -> Process? {
+        let bundle = Bundle.main.bundleURL.appending(path: "Contents"), process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        process.arguments = [bundle.appending(path: "Resources/mediaremote-adapter.pl").path, bundle.appending(path: "Frameworks/MediaRemoteAdapter.framework").path] + arguments
+        process.standardOutput = output ?? FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        return process
+    }
+
+    private func read(_ data: Data) {
+        unread.append(data)
+        while let end = unread.firstIndex(of: 10) {
+            let line = unread[unread.startIndex..<end]
+            unread = Data(unread[(end + 1)...])
+            guard let told = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let payload = told["payload"] as? [String: Any] else { continue }
+            known = Self.merged(known, payload, isDiff: told["diff"] as? Bool ?? false)
+            tell()
         }
-        let millis = (info["Total Time"] ?? info["Duration"]) as? NSNumber
-        let new = Song(title: title, artist: info["Artist"] as? String ?? "", album: info["Album"] as? String ?? "", duration: (millis?.doubleValue ?? 0) / 1000)
-        let told = (info["Playback Position"] as? NSNumber)?.doubleValue
-        place = Place(playing: playing, position: told ?? (new == song && player == from ? place.now : 0))
-        song = new
-        from = player
-        changed(new, place)
+    }
+
+    /// Again, after the switch for videos was changed.
+    func tell() {
+        guard var song = Self.song(known), !song.album.isEmpty || UserDefaults.standard.bool(forKey: Self.videosKey) else { return changed(nil, Place()) }
+        let picture = known["artworkData"] as? String ?? ""
+        if picture != artwork {
+            artwork = picture
+            cover = Data(base64Encoded: picture).flatMap(Self.small)
+        }
+        song.cover = cover
+        changed(song, Self.place(known))
+    }
+
+    // MARK: What the helper prints
+
+    /// A null takes the value away.
+    private static func merged(_ known: [String: Any], _ told: [String: Any], isDiff: Bool) -> [String: Any] {
+        (isDiff ? known : [:]).merging(told) { $1 }.filter { !($0.value is NSNull) }
+    }
+
+    private static func song(_ known: [String: Any]) -> Song? {
+        guard let title = known["title"] as? String, !title.isEmpty else { return nil }
+        let enabled = (known["supportedCommands"] as? [[String: Any]] ?? []).filter { $0["enabled"] as? Bool == true }.compactMap { $0["id"] as? Int }
+        return Song(title: title, artist: known["artist"] as? String ?? "", album: known["album"] as? String ?? "", duration: seconds(known["durationMicros"]),
+                    can: [(24, "seek"), (4, "next"), (5, "previous")].filter { enabled.contains($0.0) }.map(\.1))
+    }
+
+    private static func place(_ known: [String: Any]) -> Place {
+        let speed = (known["playbackRate"] as? NSNumber)?.doubleValue ?? 1, told = seconds(known["timestampEpochMicros"])
+        return Place(playing: known["playing"] as? Bool ?? false, speed: speed > 0 ? speed : 1, position: seconds(known["elapsedTimeMicros"]),
+                     since: told > 0 ? Date(timeIntervalSince1970: told) : Date())
+    }
+
+    private static func seconds(_ micros: Any?) -> Double { ((micros as? NSNumber)?.doubleValue ?? 0) / 1_000_000 }
+
+    /// A JPEG of at most 640 px.
+    private static func small(_ picture: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(picture as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary)
+        else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
     }
 
     /// 404Link --check
     static func check() {
-        var last: (Song?, Place) = (nil, Place())
-        let players = Players { last = ($0, $1) }, music = "com.apple.Music.playerInfo", spotify = "com.spotify.client.PlaybackStateChanged"
-        players.take(music, ["Player State": "Playing", "Name": "A", "Artist": "B", "Total Time": 180_000])
-        precondition(last.0?.title == "A" && last.0?.duration == 180 && last.1.playing && last.1.now < 1)
-        players.take(spotify, ["Player State": "Paused", "Name": "C"])
-        precondition(last.0?.title == "A")
-        players.take(spotify, ["Player State": "Playing", "Name": "C", "Duration": 60_000, "Playback Position": 12.5])
-        precondition(last.0?.title == "C" && last.1.now >= 12.5)
-        players.take(spotify, ["Player State": "Stopped"])
-        precondition(last.0 == nil)
+        let first = merged([:], ["title": "A", "artist": "B", "album": "C", "durationMicros": 180_000_000, "playing": true, "playbackRate": 1,
+                                 "elapsedTimeMicros": 10_000_000, "timestampEpochMicros": (Date().timeIntervalSince1970 - 5) * 1_000_000,
+                                 "supportedCommands": [["id": 4, "enabled": true], ["id": 5, "enabled": false], ["id": 24, "enabled": true]]], isDiff: false)
+        precondition(song(first) == Song(title: "A", artist: "B", album: "C", duration: 180, can: ["seek", "next"]))
+        precondition(abs(place(first).now - 15) < 1)
+        let paused = merged(first, ["playing": false, "playbackRate": 0, "elapsedTimeMicros": 20_000_000, "album": NSNull()], isDiff: true)
+        precondition(song(paused)?.title == "A" && song(paused)?.album == "" && place(paused).now == 20)
+        precondition(song(merged(paused, [:], isDiff: false)) == nil)
         print("Players OK")
     }
 }

@@ -11,8 +11,8 @@ enum Main {
         if arguments.contains("--check") {
             Osc.check()
             Players.check()
-        } else if arguments.count > 2, arguments[1] == "--demo" {
-            Demo.run(store: URL(fileURLWithPath: arguments[2]), code: arguments.count > 3 ? arguments[3] : nil)
+        } else if arguments.count > 2, arguments[1] == "--headless" {
+            Headless.run(store: URL(fileURLWithPath: arguments[2]), code: arguments.count > 3 ? arguments[3] : nil)
         } else {
             LinkApp.main()
         }
@@ -26,9 +26,17 @@ struct LinkApp: App {
         MenuBarExtra {
             Panel(model: model, link: model.link).frame(width: 300).padding(16)
         } label: {
-            Image(systemName: model.link.isConnected ? "music.note.tv.fill" : "music.note.tv").accessibilityLabel("404Link")
+            Image(nsImage: drawing("mark", height: 11)).opacity(model.link.isConnected ? 1 : 0.5).accessibilityLabel("404Link")
         }.menuBarExtraStyle(.window)
     }
+}
+
+/// From images/, in the colour of the text around it.
+func drawing(_ name: String, height: Double) -> NSImage {
+    guard let image = Bundle.main.url(forResource: name, withExtension: "svg").flatMap(NSImage.init(contentsOf:)) else { return NSImage() }
+    image.size = NSSize(width: height * image.size.width / image.size.height, height: height)
+    image.isTemplate = true
+    return image
 }
 
 final class Model: ObservableObject {
@@ -39,21 +47,29 @@ final class Model: ObservableObject {
     init() {
         link = Link(store: URL.applicationSupportDirectory.appending(path: "404Link/paired.json"))
         watch = link.objectWillChange.sink { [weak self] in self?.objectWillChange.send() } // for the picture in the menu bar
-        players = Players { [weak self] song, place in
+        let players = Players { [weak self] song, place in
             self?.song = song
             self?.link.tell(song, place)
         }
+        self.players = players
+        link.pressed = players.press
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in players.stop() }
+        players.start()
         link.start()
     }
+
+    func tellAgain() { players?.tell() }
 }
 
 struct Panel: View {
     @ObservedObject var model: Model
     @ObservedObject var link: Link
     @State private var code = ""
+    @AppStorage(Players.videosKey) private var videos = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Image(nsImage: drawing("logo", height: 40)).accessibilityLabel("404Link")
             if link.pairing != .none { pairing } else if let paired = link.paired { connected(paired) } else { choose }
             Divider()
             HStack {
@@ -76,8 +92,9 @@ struct Panel: View {
                     Text(song.artist).foregroundStyle(.secondary)
                 }.lineLimit(1)
             } else {
-                Text(L("Apple Music이나 Spotify에서 노래를 틀면 기기에 가사가 나와요.", "Play a song in Apple Music or Spotify to see its lyrics there.")).font(.callout)
+                Text(L("맥에서 노래를 틀면 기기에 가사가 나와요.", "Play a song on this Mac to see its lyrics there.")).font(.callout)
             }
+            Toggle(L("동영상도 보내기", "Send videos too"), isOn: $videos).onChange(of: videos) { model.tellAgain() }
         }
     }
 
@@ -91,96 +108,141 @@ struct Panel: View {
         }
     }
 
-    @State private var length = 6
-
     private var pairing: some View {
         VStack(alignment: .leading, spacing: 12) {
             switch link.pairing {
             case .asking, .checking: ProgressView().frame(maxWidth: .infinity)
-            case .failed:
-                Text(L("연결하지 못했어요. 기기에서 새 코드를 띄운 뒤 다시 해 주세요.", "Not connected. Show a new code on the device and try again."))
+            case .failed: Text(L("연결하지 못했어요. 기기에서 기호를 새로 띄운 뒤 다시 해 주세요.", "Not connected. Show new symbols on the device and try again."))
             default:
-                Text(length == 4 ? L("기기에 보이는 순서대로 눌러 주세요", "Press them in the order the device shows") : L("기기에 보이는 숫자 6개", "The 6 digits on the device")).font(.headline)
+                Text(L("기기에 보이는 기호 4개를 순서대로 눌러 주세요", "Enter the four symbols shown on the device")).font(.headline)
                 if case .wrong(let left) = link.pairing { Text(L("맞지 않아요. \(left)번 더 할 수 있어요.", "Not right. \(left) tries left.")).foregroundStyle(.red) }
-                if length == 4 { suits } else { digits }
+                symbols
             }
         }
-        .onChange(of: link.pairing, initial: true) { _, now in
-            if case .code(let asked) = now { length = asked }
-            if case .wrong = now { code = "" }
-        }
+        .onChange(of: link.pairing) { if case .wrong = link.pairing { code = "" } }
     }
 
-    private var digits: some View {
-        TextField("000000", text: $code).font(.system(size: 30, weight: .semibold).monospacedDigit()).multilineTextAlignment(.center)
-            .onChange(of: code) { _, typed in
-                let clean = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(length))
-                if clean != typed { code = clean } else if clean.count == length { link.enter(clean) }
-            }
-    }
-
-    private var suits: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                ForEach(0..<length, id: \.self) { index in
-                    let shown = index < code.count ? String(Array(code)[index]) : "·"
-                    Text(shown + "\u{fe0e}").font(.system(size: 30)).foregroundStyle(color(shown)).frame(width: 34)
+    private var symbols: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    ForEach(Array(code.enumerated()), id: \.offset) { SuitShape(suit: String($1)).fill(.white).frame(width: 28, height: 28) }
                 }
-            }.frame(maxWidth: .infinity)
-            HStack(spacing: 8) {
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel(L("입력한 기호 \(code.count)개", "\(code.count) entered"))
+                Key(label: L("지우기", "Delete")) { code = String(code.dropLast()) } picture: { Image(systemName: "arrow.left").font(.system(size: 22, weight: .heavy)) }
+                    .frame(width: 60).disabled(code.isEmpty)
+            }
+            HStack(spacing: 10) {
                 ForEach(Link.suits, id: \.self) { suit in
-                    Button {
-                        guard code.count < length else { return }
+                    Key(label: ["♠": L("스페이드", "Spade"), "♥": L("하트", "Heart"), "♦": L("다이아몬드", "Diamond"), "♣": L("클로버", "Club")][suit]!) {
+                        guard code.count < Link.codeLength else { return }
                         code += suit
-                        if code.count == length { link.enter(code) }
-                    } label: { Text(suit + "\u{fe0e}").font(.system(size: 26)).foregroundStyle(color(suit)).frame(maxWidth: .infinity, minHeight: 40) }
-                        .accessibilityLabel(["♠": L("스페이드", "Spade"), "♥": L("하트", "Heart"), "♦": L("다이아몬드", "Diamond"), "♣": L("클로버", "Club")][suit]!)
+                        if code.count == Link.codeLength { link.enter(code) }
+                    } picture: { SuitShape(suit: suit).frame(width: 30, height: 30) }
                 }
             }
         }
     }
-
-    private func color(_ suit: String) -> Color { suit == "♥" || suit == "♦" ? .red : .primary }
 }
 
-/// 404Link --demo FILE [CODE]: pairs when there is a code, then tells of a made-up song for 40 s and prints the buttons pressed on the hub.
-enum Demo {
-    static func run(store: URL, code: String?) {
-        let link = Link(store: store)
-        var place = Place(playing: true, position: 30), song = Song(title: "404Link Demo", artist: "Nobody", album: "Test", duration: 200, can: ["seek", "next", "previous"])
-        song.cover = picture()
-        link.pressed = { what, position in
-            print("pressed", what, position)
-            place.position = what == "seek" ? position : place.now
-            place.since = Date()
-            if what == "play" || what == "pause" { place.playing = what == "play" }
-            link.tell(song, place)
+/// A white key with a dark sign, in light and dark alike.
+struct Key<Picture: View>: View {
+    let label: String, action: () -> Void
+    @ViewBuilder let picture: Picture
+
+    var body: some View {
+        Button(action: action) {
+            picture.foregroundStyle(Color(white: 0.16)).frame(maxWidth: .infinity, minHeight: 56)
+                .background(.white, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(.black.opacity(0.12)))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+/// Drawn, for some fonts have the suits only as emoji.
+struct SuitShape: Shape {
+    let suit: String
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: rect.minX + x / 24 * rect.width, y: rect.minY + y / 24 * rect.height) }
+        func curve(_ c: [Double]) { path.addCurve(to: point(c[4], c[5]), control1: point(c[0], c[1]), control2: point(c[2], c[3])) }
+        func line(_ x: Double, _ y: Double) { path.addLine(to: point(x, y)) }
+        switch suit {
+        case "♠":
+            path.move(to: point(12, 2))
+            curve([9, 7, 4, 9, 4, 14])
+            curve([4, 16, 6, 18, 8, 18])
+            curve([9, 18, 10, 18, 11, 17])
+            curve([11, 17, 11.32, 19, 9, 22])
+            line(15, 22)
+            curve([13, 19, 13, 17, 13, 17])
+            curve([14, 18, 15, 18, 16, 18])
+            curve([18, 18, 20, 16, 20, 14])
+            curve([20, 9, 15, 7, 12, 2])
+        case "♥":
+            path.move(to: point(12, 21.35))
+            line(10.55, 20.03)
+            curve([5.4, 15.36, 2, 12.27, 2, 8.5])
+            curve([2, 5.41, 4.42, 3, 7.5, 3])
+            curve([9.24, 3, 10.91, 3.81, 12, 5.08])
+            curve([13.09, 3.81, 14.76, 3, 16.5, 3])
+            curve([19.58, 3, 22, 5.41, 22, 8.5])
+            curve([22, 12.27, 18.6, 15.36, 13.45, 20.03])
+            line(12, 21.35)
+        case "♦":
+            path.move(to: point(19, 12))
+            line(12, 22)
+            line(5, 12)
+            line(12, 2)
+        default:
+            path.move(to: point(12, 2))
+            curve([14.3, 2, 16.3, 4, 16.3, 6.2])
+            curve([16.21, 8.77, 14.34, 9.83, 14.04, 10])
+            curve([15.04, 9.5, 16.5, 9.5, 16.5, 9.5])
+            curve([19, 9.5, 21, 11.3, 21, 13.8])
+            curve([21, 16.3, 19, 18, 16.5, 18])
+            curve([16.5, 18, 15, 18, 13, 17])
+            curve([13, 17, 12.7, 19, 15, 22])
+            line(9, 22)
+            curve([11.3, 19, 11, 17, 11, 17])
+            curve([9, 18, 7.5, 18, 7.5, 18])
+            curve([5, 18, 3, 16.3, 3, 13.8])
+            curve([3, 11.3, 5, 9.5, 7.5, 9.5])
+            curve([7.5, 9.5, 8.96, 9.5, 9.96, 10])
+            curve([9.66, 9.83, 7.79, 8.77, 7.7, 6.2])
+            curve([7.7, 4, 9.7, 2, 12, 2])
         }
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// 404Link --headless FILE [CODE]: without a window; pairs with the first hub when there is a code and keeps the pairing in FILE.
+enum Headless {
+    static func run(store: URL, code: String?) {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let link = Link(store: store)
+        var song: Song?
+        let players = Players { song = $0; link.tell($0, $1) }
+        link.pressed = { print("pressed", $0, $1); players.press($0, $1) }
+        players.start()
         link.start()
-        link.tell(song, place)
         var last = ""
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
             if let code, link.paired == nil {
                 if link.pairing == .none, let hub = link.hubs.first { link.pair(hub) }
-                if case .code = link.pairing { link.enter(code) }
+                if link.pairing == .code { link.enter(code) }
                 if case .wrong = link.pairing { print("wrong"); exit(1) }
                 if link.pairing == .failed { print("failed"); exit(1) }
             }
-            let now = "hubs \(link.hubs.count) paired \(link.paired != nil) connected \(link.isConnected) stranger \(link.isStranger)"
+            let now = "hubs \(link.hubs.count) paired \(link.paired != nil) connected \(link.isConnected) stranger \(link.isStranger) "
+                + "song \(song != nil) cover \(song?.cover?.count ?? 0) can \(song?.can ?? [])"
             if now != last { print(now) }
             last = now
         }
-        setvbuf(stdout, nil, _IOLBF, 0)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 40))
-    }
-
-    private static func picture() -> Data? {
-        let size = 640
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        NSGradient(starting: .systemIndigo, ending: .systemTeal)?.draw(in: NSRect(x: 0, y: 0, width: size, height: size), angle: 60)
-        ("404" as NSString).draw(at: NSPoint(x: 130, y: 230), withAttributes: [.font: NSFont.systemFont(ofSize: 200, weight: .bold), .foregroundColor: NSColor.white])
-        return bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.88])
+        RunLoop.main.run()
     }
 }

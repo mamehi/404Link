@@ -18,12 +18,12 @@ Titles are **not encrypted**. Don't use this for anything that others in the net
 
 ## Pairing
 
-The hub shows six digits, or four suits out of `♠♥♦♣`, for two minutes. It takes one computer, and 5 tries (3 with suits).
+The hub shows a code of four suits out of `♠♦♥♣` for two minutes. It takes one computer, and 3 tries.
 
 | Message | From | Values |
 |---|---|---|
 | `/hub/pair/start` | computer | |
-| `/hub/pair/key` | hub | its public key `b`, length of the code `i` (6 or 4) |
+| `/hub/pair/key` | hub | its public key `b` |
 | `/hub/pair/enter` | computer | its public key `b`, its id `s` (a UUID), its name `s`, proof `b` |
 | `/hub/pair/done` | hub | proof `b` |
 | `/hub/pair/wrong` | hub | tries left `i` |
@@ -34,7 +34,7 @@ The hub shows six digits, or four suits out of `♠♥♦♣`, for two minutes. 
     proof    = HMAC(pairKey, "computer" or "hub", code)
     key      = HMAC(pairKey, "key", code)          kept by both
 
-Known limit: somebody who can change packets in the network at the very moment of pairing can try all codes and get in between.
+Known limit: somebody who can change packets in the network at the very moment of pairing can try all codes and get in between. A guess from outside has a chance of 3 in 256 while a code is shown.
 
 ## Session
 

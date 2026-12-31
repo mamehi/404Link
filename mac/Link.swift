@@ -25,9 +25,9 @@ final class Link: ObservableObject {
         var id: String { name }
     }
     struct Paired: Codable { var id: String, hub: String, key: Data }
-    enum Pairing: Equatable { case none, asking, code(length: Int), checking, wrong(left: Int), failed }
+    enum Pairing: Equatable { case none, asking, code, checking, wrong(left: Int), failed }
 
-    static let suits = ["♠", "♥", "♦", "♣"]
+    static let suits = ["♠", "♦", "♥", "♣"], codeLength = 4
     private static let piece = 1200, silent = 16.0, tick = 2.0, alive = 5.0
 
     @Published private(set) var hubs: [Hub] = []
@@ -217,7 +217,7 @@ final class Link: ObservableObject {
         pairing = .none
     }
 
-    /// Six digits or four of `suits`, as the hub shows them.
+    /// Four of `suits`, as the hub shows them.
     func enter(_ code: String) {
         guard let pairKeys, let theirs = try? P256.KeyAgreement.PublicKey(derRepresentation: hubKey),
               let shared = try? pairKeys.sharedSecretFromKeyAgreement(with: theirs) else { return pairing = .failed }
@@ -245,9 +245,9 @@ final class Link: ObservableObject {
         guard let message = try? Osc(data), let hub = pairHub else { return }
         switch message.address {
         case "/hub/pair/key":
-            guard pairing == .asking, let key = message.blob(0), let length = message.int(1) else { return }
+            guard pairing == .asking, let key = message.blob(0) else { return }
             hubKey = key
-            pairing = .code(length: length)
+            pairing = .code
         case "/hub/pair/wrong": pairing = (message.int(0) ?? 0) > 0 ? .wrong(left: message.int(0)!) : .failed
         case "/hub/pair/closed": pairing = .failed
         case "/hub/pair/done":
