@@ -31,3 +31,4 @@ Copyright (C) 2027 mamehi. [GNU GPL 3.0](LICENSE) 또는 그 이후 버전. 어�
 
 - [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter): 재생 정보 읽기. BSD 3-Clause, Jonas van den Berg와 기여자들 ([전문](mac/mediaremote-adapter/LICENSE))
 - [Material Design Icons](https://github.com/Templarian/MaterialDesign): 기호 그림. Apache 2.0 ([전문](licenses/Material-Design-Icons-Apache-2.0.txt))
+- [SUITE](https://github.com/sun-typeface/SUITE): 글꼴. OFL 1.1 ([전문](licenses/SUITE-OFL-1.1.txt))

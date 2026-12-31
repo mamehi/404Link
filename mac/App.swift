@@ -28,7 +28,7 @@ struct LinkApp: App {
     var body: some Scene {
         Settings { EmptyView() }.commands {
             CommandGroup(replacing: .appSettings) {}
-            CommandGroup(replacing: .appInfo) { Button(L("404Link 정보", "About 404Link"), action: opener.about) }
+            CommandGroup(replacing: .appInfo) { Button(L("404Link에 관하여", "About 404Link"), action: opener.about) }
         }
     }
 }
@@ -45,9 +45,9 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         Model.shared.start()
         popover.behavior = .transient
-        popover.contentViewController = panel(padding: 16)
+        popover.contentViewController = panel()
         menu.addItem(withTitle: L("창으로 열기", "Open as window"), action: #selector(show), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L("404Link 정보", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L("404Link에 관하여", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: L("404Link 종료", "Quit 404Link"), action: #selector(NSApplication.terminate), keyEquivalent: "")
         sign.button?.image = drawing("mark", height: 11)
@@ -82,15 +82,15 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func panel(padding: Double) -> NSViewController {
-        NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(padding))
+    private func panel() -> NSViewController {
+        NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).page())
     }
 
     @objc func about() {
         popover.close()
         if aboutWindow == nil {
-            let new = NSWindow(contentViewController: NSHostingController(rootView: About().ignoresSafeArea()))
-            new.title = L("404Link 정보", "About 404Link")
+            let new = NSWindow(contentViewController: NSHostingController(rootView: About()))
+            new.title = L("404Link에 관하여", "About 404Link")
             new.styleMask = [.titled, .closable, .fullSizeContentView]
             new.titleVisibility = .hidden
             new.titlebarAppearsTransparent = true
@@ -106,7 +106,7 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func show() {
         popover.close()
         if window == nil {
-            let new = NSWindow(contentViewController: panel(padding: 24))
+            let new = NSWindow(contentViewController: panel())
             new.title = "404Link"
             new.styleMask = [.titled, .closable, .miniaturizable]
             new.isReleasedWhenClosed = false
@@ -159,50 +159,58 @@ struct Panel: View {
     @AppStorage(Players.laterKey) private var later = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 24) {
             Image(nsImage: drawing("logo", height: 40)).accessibilityLabel("404Link")
             if link.pairing != .none { pairing } else if let paired = link.paired { connected(paired) } else { choose }
-            Divider()
-            HStack {
-                if link.paired != nil, link.pairing == .none { Button(L("연결 끊기", "Disconnect"), action: link.forget) }
-                if link.pairing != .none { Button(L("취소", "Cancel"), action: link.endPairing) }
-                Spacer()
-                Button(L("종료", "Quit")) { NSApp.terminate(nil) }
-            }.buttonStyle(.borderless)
-        }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func connected(_ paired: Link.Paired) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(paired.hub, systemImage: link.isConnected ? "checkmark.circle.fill" : "circle.dotted").font(.headline)
-            Text(link.isStranger ? L("기기에서 연결이 지워졌어요. 연결을 끊고 다시 연결해 주세요.", "The device no longer knows this Mac. Disconnect and pair again.")
-                : link.isConnected ? L("연결됨", "Connected") : L("찾는 중… 같은 네트워크에 있는지 확인해 주세요.", "Looking… Is it on the same network?")).font(.callout).foregroundStyle(.secondary)
-            if let song = model.song {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title).fontWeight(.semibold)
-                    Text(song.artist).foregroundStyle(.secondary)
-                }.lineLimit(1)
-            } else {
-                Text(L("맥에서 노래를 틀면 기기에 가사가 나와요.", "Play a song on this Mac to see its lyrics there.")).font(.callout)
+        VStack(alignment: .leading, spacing: 24) {
+            // Two lines whatever is in them, so that nothing below moves.
+            Heading(title: playing.0, text: playing.1).lineLimit(1)
+            VStack(spacing: 12) {
+                HStack {
+                    Text(L("가사 싱크", "Lyrics timing"))
+                    Spacer()
+                    Button { later = 0 } label: { Text(timing).monospacedDigit() }.buttonStyle(.plain).foregroundStyle(.secondary).help(L("누르면 처음대로", "Click to reset"))
+                    Stepper("", value: $later, in: -50...50).labelsHidden()
+                }.onChange(of: later) { model.tellAgain() }
+                HStack {
+                    Text(L("동영상도 보내기", "Send videos too"))
+                    Spacer()
+                    Toggle(L("동영상도 보내기", "Send videos too"), isOn: $videos).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }.onChange(of: videos) { model.tellAgain() }
+                HStack {
+                    Text(paired.hub).lineLimit(1)
+                    Spacer()
+                    Button(L("연결 끊기", "Disconnect"), action: link.forget)
+                }
             }
-            HStack {
-                Text(L("가사 싱크", "Lyrics timing"))
-                Spacer()
-                Button { later = 0 } label: {
-                    Text(later == 0 ? L("그대로", "As is") : String(format: "%@ %.1f", later > 0 ? L("늦게", "Later") : L("빠르게", "Earlier"), Double(abs(later)) / 10) + L("초", " s")).monospacedDigit()
-                }.buttonStyle(.plain).help(L("누르면 처음대로", "Click to reset"))
-                Stepper("", value: $later, in: -50...50).labelsHidden()
-            }.onChange(of: later) { model.tellAgain() }
-            Toggle(L("동영상도 보내기", "Send videos too"), isOn: $videos).onChange(of: videos) { model.tellAgain() }
         }
     }
 
+    /// What is playing, or what keeps it from being shown.
+    private var playing: (String, String) {
+        if link.isStranger { return (L("다시 연결해야 해요", "Pair again"), L("기기에서 이 맥이 지워졌어요", "The device no longer knows this Mac")) }
+        if !link.isConnected { return (L("기기를 찾고 있어요", "Looking for the device"), L("같은 네트워크에 있어야 해요", "It has to be on the same network")) }
+        if let song = model.song { return (song.title, song.artist) }
+        return (L("재생 중인 노래 없음", "Nothing is playing"), L("맥에서 노래를 틀면 가사가 나와요", "Play a song on this Mac to see its lyrics"))
+    }
+
+    private var timing: String {
+        if later == 0 { return L("그대로", "As is") }
+        let seconds = String(format: "%.1f", Double(abs(later)) / 10)
+        return later > 0 ? L("\(seconds)초 늦게", "\(seconds) s later") : L("\(seconds)초 빠르게", "\(seconds) s earlier")
+    }
+
     private var choose: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L("연결할 기기", "Choose a device")).font(.headline)
-            if link.hubs.isEmpty { Text(L("기기에서 설정 > 컴퓨터 연결을 켜 주세요. 그래도 안 보이면 맥의 시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 404Link를 허용해 주세요.", "On the device, turn on Settings > Computer. Still nothing? Allow 404Link in System Settings > Privacy & Security > Local Network.")).font(.callout).foregroundStyle(.secondary) }
-            ForEach(link.hubs) { hub in
-                Button { code = ""; link.pair(hub) } label: { Label(hub.name, systemImage: "display").frame(maxWidth: .infinity, alignment: .leading) }.controlSize(.large)
+        VStack(alignment: .leading, spacing: 12) {
+            if link.hubs.isEmpty {
+                Heading(title: L("기기를 찾고 있어요", "Looking for a device"), text: L("기기에서 컴퓨터 연결을 켜 주세요. 켰는데도 안 보이면 시스템 설정의 개인정보 보호 및 보안에서 로컬 네트워크를 허용해 주세요.", "Turn on the computer link on the device. Still nothing? Allow 404Link in System Settings, Privacy & Security, Local Network."))
+            } else {
+                Heading(title: L("연결할 기기를 고르세요", "Choose a device"))
+                Rows { ForEach(link.hubs) { hub in Row(name: hub.name) { code = ""; link.pair(hub) } } }
             }
         }
     }
@@ -212,14 +220,21 @@ struct Panel: View {
             switch link.pairing {
             case .asking, .checking: ProgressView().frame(maxWidth: .infinity)
             case .closed, .failed:
-                Text(link.pairing == .closed ? L("기기에 기호가 떠 있지 않아요. 기기에서 기호를 새로 띄운 뒤 다시 해 주세요.", "The device shows no symbols. Show new ones there and try again.")
-                    : L("기기가 답하지 않아요. 같은 네트워크에 있는지 확인해 주세요.", "The device does not answer. Is it on the same network?"))
-                Button(L("다시 하기", "Try again")) { code = ""; link.pairAgain() }
+                Heading(title: link.pairing == .closed ? L("기기에 기호가 없어요", "The device shows no symbols") : L("기기가 답하지 않아요", "The device does not answer"),
+                        text: link.pairing == .closed ? L("기기에서 기호를 새로 띄운 뒤 다시 해 주세요", "Show new ones there, then try again") : L("같은 네트워크에 있어야 해요", "It has to be on the same network"))
             default:
-                Text(L("기기에 보이는 기호 4개를 순서대로 눌러 주세요", "Enter the four symbols shown on the device")).font(.headline)
-                if case .wrong(let left) = link.pairing { Text(L("맞지 않아요. \(left)번 더 할 수 있어요.", "Not right. \(left) tries left.")).foregroundStyle(.red) }
+                if case .wrong(let left) = link.pairing {
+                    Heading(title: L("기기에 보이는 기호를 누르세요", "Enter the symbols you see"), text: L("맞지 않아요. \(left)번 더 할 수 있어요.", "Not right. \(left) tries left."), isWrong: true)
+                } else {
+                    Heading(title: L("기기에 보이는 기호를 누르세요", "Enter the symbols you see"), text: L("순서대로 4개", "All four, in order"))
+                }
                 symbols
             }
+            HStack {
+                Button(L("취소", "Cancel"), action: link.endPairing)
+                Spacer()
+                if link.pairing == .closed || link.pairing == .failed { Button(L("다시 하기", "Try again")) { code = ""; link.pairAgain() }.keyboardShortcut(.defaultAction) }
+            }.padding(.top, 12)
         }
         .onChange(of: link.pairing) { if case .wrong = link.pairing { code = "" } }
     }

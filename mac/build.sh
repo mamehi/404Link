@@ -15,14 +15,14 @@ for name in MediaRemoteAdapter Resources; do ln -sfn "Versions/Current/$name" "$
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.vandenbe.MediaRemoteAdapter</string><key>CFBundleExecutable</key><string>MediaRemoteAdapter</string><key>CFBundlePackageType</key><string>FMWK</string></dict></plist>' > "$in/Resources/Info.plist"
 cp "$vendor/bin/mediaremote-adapter.pl" "$app/Contents/Resources/"
 cp "$here/../images/logo.svg" "$here/../images/mark.svg" "$app/Contents/Resources/"
-cp "$here"/../licenses/*.txt "$app/Contents/Resources/"
+cp "$here"/../fonts/*.ttf "$here"/../licenses/*.txt "$app/Contents/Resources/"
 cp "$here/../LICENSE" "$app/Contents/Resources/404Link-GPL-3.0.txt"
 cp "$vendor/LICENSE" "$app/Contents/Resources/mediaremote-adapter-LICENSE.txt"
 codesign --force --sign - "$framework"
 
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' > "$plist"
 for pair in CFBundleName=404Link CFBundleIdentifier=io.github.mamehi.404link CFBundleExecutable=404Link CFBundlePackageType=APPL \
-    CFBundleShortVersionString=0.1 LSMinimumSystemVersion=14.0 \
+    CFBundleShortVersionString=0.1 ATSApplicationFontsPath=. LSMinimumSystemVersion=14.0 \
     NSLocalNetworkUsageDescription="Finds your hub in this network and tells it which song plays."; do
     plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"
 done
