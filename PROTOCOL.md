@@ -4,7 +4,7 @@ A computer tells a hub (an Android screen in the same network) which song it pla
 buttons back. Everything is [Open Sound Control 1.0](https://opensoundcontrol.stanford.edu/spec-1_0.html) over UDP, one message per
 packet, no bundles. Any OSC program can read the messages; only a paired one can write them.
 
-- The hub listens on port **49334** and announces itself by mDNS as `_osc._udp` with the TXT record `hub=1`.
+- The hub listens on port **49334** (use IPv4: over IPv6 it may answer from another of its addresses) and announces itself by mDNS as `_osc._udp` with the TXT record `hub=1`.
 - Types: `i` int32, `h` int64, `f` float32, `s` string (UTF-8), `b` blob. Times are milliseconds unless said otherwise.
 - `HMAC(key, a, b…)` is HMAC-SHA256 over the parts one after the other. Public keys are P-256 in DER (SubjectPublicKeyInfo).
 
@@ -19,6 +19,7 @@ Titles are **not encrypted**. Don't use this for anything that others in the net
 ## Pairing
 
 The hub shows a code of four suits out of `♠♦♥♣` for two minutes. It takes one computer, and 3 tries.
+Packets get lost, so a computer sends `start` and `enter` again until there is an answer; the hub counts the same `enter` once and gives the same answer.
 
 | Message | From | Values |
 |---|---|---|

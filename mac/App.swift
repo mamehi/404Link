@@ -105,6 +105,7 @@ struct Panel: View {
     @ObservedObject var link: Link
     @State private var code = ""
     @AppStorage(Players.videosKey) private var videos = false
+    @AppStorage(Players.laterKey) private var later = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -133,6 +134,14 @@ struct Panel: View {
             } else {
                 Text(L("맥에서 노래를 틀면 기기에 가사가 나와요.", "Play a song on this Mac to see its lyrics there.")).font(.callout)
             }
+            HStack {
+                Text(L("가사 싱크", "Lyrics timing"))
+                Spacer()
+                Button { later = 0 } label: {
+                    Text(later == 0 ? L("그대로", "As is") : String(format: "%@ %.1f", later > 0 ? L("늦게", "Later") : L("빠르게", "Earlier"), Double(abs(later)) / 10) + L("초", " s")).monospacedDigit()
+                }.buttonStyle(.plain).help(L("누르면 처음대로", "Click to reset"))
+                Stepper("", value: $later, in: -50...50).labelsHidden()
+            }.onChange(of: later) { model.tellAgain() }
             Toggle(L("동영상도 보내기", "Send videos too"), isOn: $videos).onChange(of: videos) { model.tellAgain() }
         }
     }
@@ -151,7 +160,10 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 12) {
             switch link.pairing {
             case .asking, .checking: ProgressView().frame(maxWidth: .infinity)
-            case .failed: Text(L("연결하지 못했어요. 기기에서 기호를 새로 띄운 뒤 다시 해 주세요.", "Not connected. Show new symbols on the device and try again."))
+            case .closed, .failed:
+                Text(link.pairing == .closed ? L("기기에 기호가 떠 있지 않아요. 기기에서 기호를 새로 띄운 뒤 다시 해 주세요.", "The device shows no symbols. Show new ones there and try again.")
+                    : L("기기가 답하지 않아요. 같은 네트워크에 있는지 확인해 주세요.", "The device does not answer. Is it on the same network?"))
+                Button(L("다시 하기", "Try again")) { code = ""; link.pairAgain() }
             default:
                 Text(L("기기에 보이는 기호 4개를 순서대로 눌러 주세요", "Enter the four symbols shown on the device")).font(.headline)
                 if case .wrong(let left) = link.pairing { Text(L("맞지 않아요. \(left)번 더 할 수 있어요.", "Not right. \(left) tries left.")).foregroundStyle(.red) }
@@ -275,7 +287,7 @@ enum Headless {
                 if link.pairing == .none, let hub = link.hubs.first { link.pair(hub) }
                 if link.pairing == .code { link.enter(code) }
                 if case .wrong = link.pairing { print("wrong"); exit(1) }
-                if link.pairing == .failed { print("failed"); exit(1) }
+                if link.pairing == .failed || link.pairing == .closed { print(link.pairing); exit(1) }
             }
             let now = "hubs \(link.hubs.count) paired \(link.paired != nil) connected \(link.isConnected) stranger \(link.isStranger) "
                 + "song \(song != nil) cover \(song?.cover?.count ?? 0) can \(song?.can ?? [])"

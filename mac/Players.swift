@@ -7,6 +7,8 @@ import AppKit
 final class Players {
     /// Things without an album too: videos, streams, podcasts.
     static let videosKey = "videos"
+    /// How much later the words are to come, in tenths of a second: wireless speakers are behind.
+    static let laterKey = "later"
 
     private let changed: (Song?, Place) -> Void
     private var stream: Process?, unread = Data(), known: [String: Any] = [:]
@@ -76,7 +78,9 @@ final class Players {
             cover = Data(base64Encoded: picture).flatMap(Self.small)
         }
         song.cover = cover
-        changed(song, Self.place(known))
+        var place = Self.place(known)
+        place.position -= Double(UserDefaults.standard.integer(forKey: Self.laterKey)) / 10
+        changed(song, place)
     }
 
     // MARK: What the helper prints

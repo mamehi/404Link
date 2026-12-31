@@ -27,7 +27,7 @@ final class Link: ObservableObject {
         var id: String { name }
     }
     struct Paired: Codable { var id: String, hub: String, key: Data }
-    enum Pairing: Equatable { case none, asking, code, checking, wrong(left: Int), failed }
+    enum Pairing: Equatable { case none, asking, code, checking, wrong(left: Int), closed, failed }
 
     static let suits = ["♠", "♦", "♥", "♣"], codeLength = 4
     private static let piece = 1200, silent = 16.0, tick = 2.0, alive = 5.0
@@ -130,7 +130,7 @@ final class Link: ObservableObject {
         }
         guard let hub = hubs.first(where: { $0.name == paired.hub }), Date().timeIntervalSince(greeted) >= 1 else { return }
         greeted = Date()
-        if connection == nil { connection = open(hub.endpoint) { [weak self] in self?.take($0) } failed: { [weak self] in self?.lose() } }
+        if connection == nil { connection = open(hub.endpoint) { [weak self] in self?.take($0) } failed: { [weak self] in if self?.connection === $0 { self?.lose() } } }
         nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         connection?.send(content: Osc.sign(paired.key, 0, "/hub/hello", [.text(paired.id), .blob(nonce)]), completion: .idempotent)
     }
@@ -142,15 +142,18 @@ final class Link: ObservableObject {
         isConnected = false
     }
 
-    private func open(_ endpoint: NWEndpoint, _ take: @escaping (Data) -> Void, failed: @escaping () -> Void) -> NWConnection {
-        let connection = NWConnection(to: endpoint, using: .udp)
+    private func open(_ endpoint: NWEndpoint, _ take: @escaping (Data) -> Void, failed: @escaping (NWConnection) -> Void) -> NWConnection {
+        // Over IPv6 the hub may answer from another of its addresses, and such an answer is dropped.
+        let udp = NWParameters.udp
+        (udp.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
+        let connection = NWConnection(to: endpoint, using: udp)
         func receive() {
             connection.receiveMessage { data, _, _, error in
                 if let data { take(data) }
-                if error == nil { receive() }
+                if error == nil { receive() } else { failed(connection) } // nobody listens there now; this one stays deaf
             }
         }
-        connection.stateUpdateHandler = { if case .failed = $0 { failed() } }
+        connection.stateUpdateHandler = { if case .failed = $0 { failed(connection) } }
         connection.start(queue: .main)
         receive()
         return connection
@@ -207,10 +210,11 @@ final class Link: ObservableObject {
         pairing = .asking
         pairHub = hub
         pairKeys = P256.KeyAgreement.PrivateKey()
-        pairConnection = open(hub.endpoint) { [weak self] in self?.takePairing($0) } failed: { [weak self] in self?.pairing = .failed }
-        pairConnection?.send(content: Osc.pack("/hub/pair/start"), completion: .idempotent)
-        giveUp(while: .asking)
+        pairConnection = open(hub.endpoint) { [weak self] in self?.takePairing($0) } failed: { [weak self] in if self?.pairConnection === $0 { self?.pairing = .failed } }
+        ask(Osc.pack("/hub/pair/start"), while: .asking)
     }
+
+    func pairAgain() { if let hub = pairHub { pair(hub) } }
 
     func endPairing() {
         pairConnection?.cancel()
@@ -227,19 +231,20 @@ final class Link: ObservableObject {
         pairCode = code
         pairKey = Osc.mac(shared.withUnsafeBytes { Data($0) }, Data("hub pair".utf8), hubKey, ours)
         pairing = .checking
-        pairConnection?.send(content: Osc.pack("/hub/pair/enter", [.blob(ours), .text(ownId), .text(Host.current().localizedName ?? "Mac"), .blob(proof("computer"))]),
-                             completion: .idempotent)
-        giveUp(while: .checking)
+        ask(Osc.pack("/hub/pair/enter", [.blob(ours), .text(ownId), .text(Host.current().localizedName ?? "Mac"), .blob(proof("computer"))]), while: .checking)
     }
 
     private lazy var ownId = paired?.id ?? UUID().uuidString
 
     private func proof(_ who: String) -> Data { Osc.mac(pairKey, Data(who.utf8), Data(pairCode.utf8)) }
 
-    private func giveUp(while state: Pairing) {
+    /// Again and again until there is an answer: packets get lost. The hub counts the same one only once.
+    private func ask(_ data: Data, while state: Pairing, times: Int = 12) {
+        guard times > 0 else { return pairing = .failed }
         let connection = pairConnection
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            if let self, pairing == state, pairConnection === connection { pairing = .failed }
+        connection?.send(content: data, completion: .idempotent)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if let self, pairing == state, pairConnection === connection { ask(data, while: state, times: times - 1) }
         }
     }
 
@@ -250,8 +255,12 @@ final class Link: ObservableObject {
             guard pairing == .asking, let key = message.blob(0) else { return }
             hubKey = key
             pairing = .code
-        case "/hub/pair/wrong": pairing = (message.int(0) ?? 0) > 0 ? .wrong(left: message.int(0)!) : .failed
-        case "/hub/pair/closed": pairing = .failed
+        case "/hub/pair/wrong":
+            guard pairing == .checking, let left = message.int(0) else { return }
+            pairing = left > 0 ? .wrong(left: left) : .closed
+        case "/hub/pair/closed":
+            guard pairing == .asking || pairing == .checking else { return }
+            pairing = .closed
         case "/hub/pair/done":
             guard pairing == .checking, message.blob(0) == proof("hub") else { return pairing = .failed }
             save(Paired(id: ownId, hub: hub.name, key: proof("key")))
