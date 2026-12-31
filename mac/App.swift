@@ -24,22 +24,33 @@ enum Main {
 struct LinkApp: App {
     @NSApplicationDelegateAdaptor private var opener: Opener
 
+    /// The sign in the menu bar is the opener's, for MenuBarExtra knows no right click; an app of SwiftUI needs a scene all the same.
     var body: some Scene {
-        MenuBarExtra {
-            Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(16)
-        } label: {
-            Image(nsImage: drawing("mark", height: 11)).accessibilityLabel("404Link")
-        }.menuBarExtraStyle(.window)
+        Settings { EmptyView() }.commands { CommandGroup(replacing: .appSettings) {} }
     }
 }
 
-/// Shows the panel in a window too whenever the app is opened: a new sign in the menu bar alone is easily missed. The app is in the
-/// Dock as long as the window is open and goes on in the menu bar after that.
+/// The sign in the menu bar: a click unfolds the panel below it, a right click has a menu to open it as a window. The window also comes
+/// whenever the app is opened, for a new sign in the menu bar alone is easily missed. The app is in the Dock as long as the window is open
+/// and goes on in the menu bar after that.
 final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
+    private let sign = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let popover = NSPopover()
+    private let menu = NSMenu()
 
     func applicationDidFinishLaunching(_: Notification) {
         Model.shared.start()
+        popover.behavior = .transient
+        popover.contentViewController = panel(padding: 16)
+        menu.addItem(withTitle: L("창으로 열기", "Open as window"), action: #selector(show), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: L("404Link 종료", "Quit 404Link"), action: #selector(NSApplication.terminate), keyEquivalent: "")
+        sign.button?.image = drawing("mark", height: 11)
+        sign.button?.setAccessibilityLabel("404Link")
+        sign.button?.target = self
+        sign.button?.action = #selector(clicked)
+        sign.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         show()
     }
 
@@ -52,12 +63,31 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_: Notification) { NSApp.setActivationPolicy(.accessory) }
 
-    private func show() {
+    @objc private func clicked(_ button: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            popover.close()
+            sign.menu = menu // only for now: with a menu of its own a plain click would open it too
+            button.performClick(nil)
+            sign.menu = nil
+        } else if popover.isShown {
+            popover.close()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    private func panel(padding: Double) -> NSViewController {
+        NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(padding))
+    }
+
+    @objc private func show() {
+        popover.close()
         if window == nil {
-            let content = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(24))
-            let new = NSWindow(contentViewController: content)
+            let new = NSWindow(contentViewController: panel(padding: 24))
             new.title = "404Link"
-            new.styleMask = [.titled, .closable]
+            new.styleMask = [.titled, .closable, .miniaturizable]
             new.isReleasedWhenClosed = false
             new.center()
             new.delegate = self
