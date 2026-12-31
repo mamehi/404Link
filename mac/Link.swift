@@ -50,7 +50,8 @@ final class Link: ObservableObject {
     private var pairHub: Hub?, pairKeys: P256.KeyAgreement.PrivateKey?, hubKey = Data(), pairKey = Data(), pairCode = ""
     private var nonce = Data(), keyOut: Data?, keyIn = Data(), lastOut: Int64 = 0, lastIn: Int64 = 0
     private var heard = Date.distantPast, greeted = Date.distantPast, tries = 0, isByName = false
-    private var song: Song?, place = Place(), sendingCover = 0
+    private var song: Song?, place = Place(), usage: Usage.Report?
+    private var sendingCover = 0
 
     init(store: URL) {
         self.store = store
@@ -92,6 +93,21 @@ final class Link: ObservableObject {
         guard song != nil else { return send("/hub/quiet") }
         if isOther { tellSong() }
         tellPlace()
+    }
+
+    /// The hub shows the words over its whole screen.
+    func showLyrics() { send("/hub/lyrics") }
+
+    /// Nil: no more from now on.
+    func tell(_ usage: Usage.Report?) {
+        self.usage = usage
+        tellUsage()
+    }
+
+    private func tellUsage() {
+        guard let usage else { return }
+        send("/hub/usage", [.text("Claude"), .int(usage.requests), .int(Int32(usage.meters.count))]
+            + usage.meters.flatMap { [.text($0.kind), .text($0.name), .int($0.percent), .int($0.resets)] })
     }
 
     private func tellSong() {
@@ -209,6 +225,7 @@ final class Link: ObservableObject {
             send("/hub/alive")
             tellSong()
             tellPlace()
+            tellUsage()
             return
         default: break
         }

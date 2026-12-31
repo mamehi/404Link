@@ -13,6 +13,7 @@ enum Main {
         if arguments.contains("--check") {
             Osc.check()
             Players.check()
+            Usage.check()
         } else if arguments.count > 2, arguments[1] == "--headless" {
             Headless.run(store: URL(fileURLWithPath: arguments[2]), code: arguments.count > 3 ? arguments[3] : nil)
         } else {
@@ -46,6 +47,7 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Model.shared.start()
         popover.behavior = .transient
         popover.contentViewController = panel()
+        menu.addItem(withTitle: L("전체화면 가사", "Full screen lyrics"), action: #selector(showLyrics), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("창으로 열기", "Open as window"), action: #selector(show), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("404Link에 관하여", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -66,6 +68,8 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_: Notification) { Model.shared.stop() }
 
     func windowWillClose(_: Notification) { NSApp.setActivationPolicy(.accessory) }
+
+    @objc private func showLyrics() { Model.shared.link.showLyrics() }
 
     @objc private func clicked(_ button: NSStatusBarButton) {
         let event = NSApp.currentEvent
@@ -144,6 +148,17 @@ final class Model: ObservableObject {
         link.pressed = players.press
         players.start()
         link.start()
+        Timer.scheduledTimer(withTimeInterval: Usage.every, repeats: true) { [weak self] _ in self?.askUsage() }
+        askUsage()
+    }
+
+    /// Also after the switch for it was changed.
+    func askUsage() {
+        guard UserDefaults.standard.bool(forKey: Usage.key) else { return link.tell(nil as Usage.Report?) }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let report = Usage.ask()
+            DispatchQueue.main.async { if let report, UserDefaults.standard.bool(forKey: Usage.key) { self?.link.tell(report) } }
+        }
     }
 
     func stop() { players?.stop() }
@@ -157,6 +172,7 @@ struct Panel: View {
     @State private var code = ""
     @AppStorage(Players.videosKey) private var videos = false
     @AppStorage(Players.laterKey) private var later = 0
+    @AppStorage(Usage.key) private var claude = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -168,7 +184,10 @@ struct Panel: View {
     private func connected(_ paired: Link.Paired) -> some View {
         VStack(alignment: .leading, spacing: 24) {
             // Two lines whatever is in them, so that nothing below moves.
-            Heading(title: playing.0, text: playing.1).lineLimit(1)
+            VStack(alignment: .leading, spacing: 12) {
+                Heading(title: playing.0, text: playing.1).lineLimit(1)
+                Button(L("전체화면 가사", "Full screen lyrics"), action: link.showLyrics).disabled(!link.isConnected)
+            }
             VStack(spacing: 12) {
                 HStack {
                     Text(L("가사 싱크", "Lyrics timing"))
@@ -181,6 +200,13 @@ struct Panel: View {
                     Spacer()
                     Toggle(L("동영상도 보내기", "Send videos too"), isOn: $videos).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }.onChange(of: videos) { model.tellAgain() }
+                if Usage.program != nil {
+                    HStack {
+                        Text(L("Claude 사용량 보내기", "Send Claude usage"))
+                        Spacer()
+                        Toggle(L("Claude 사용량 보내기", "Send Claude usage"), isOn: $claude).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }.onChange(of: claude) { model.askUsage() }
+                }
                 HStack {
                     Text(paired.hub).lineLimit(1)
                     Spacer()
