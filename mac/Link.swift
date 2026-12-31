@@ -52,6 +52,7 @@ final class Link: ObservableObject {
     private var heard = Date.distantPast, greeted = Date.distantPast, tries = 0, isByName = false
     private var song: Song?, place = Place(), usage: Usage.Report?
     private var sendingCover = 0
+    let sound = Sound()
 
     init(store: URL) {
         self.store = store
@@ -60,6 +61,7 @@ final class Link: ObservableObject {
 
     func start() {
         browse()
+        sound.heard = { [weak self] low, levels in DispatchQueue.main.async { self?.tell(low, levels) } }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.lose()
             self?.look()
@@ -93,6 +95,10 @@ final class Link: ObservableObject {
         guard song != nil else { return send("/hub/quiet") }
         if isOther { tellSong() }
         tellPlace()
+    }
+
+    private func tell(_ low: Float, _ levels: [UInt8]) {
+        if isConnected { send("/hub/sound", [.float(low), .blob(Data(levels))]) }
     }
 
     /// The hub shows the words over its whole screen.
@@ -235,6 +241,7 @@ final class Link: ObservableObject {
         switch message.address {
         case "/hub/song/need": tellSong(); tellPlace()
         case "/hub/cover/need": tellCover(message.int(0) ?? 0, from: message.int(1) ?? 0)
+        case "/hub/sound/need": if place.playing { sound.want() }
         case "/hub/do": pressed(message.text(0) ?? "", Double(message.int(1) ?? 0) / 1000)
         default: break
         }

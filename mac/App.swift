@@ -14,6 +14,7 @@ enum Main {
             Osc.check()
             Players.check()
             Usage.check()
+            Sound.check()
         } else if arguments.count > 2, arguments[1] == "--headless" {
             Headless.run(store: URL(fileURLWithPath: arguments[2]), code: arguments.count > 3 ? arguments[3] : nil)
         } else {
@@ -161,7 +162,10 @@ final class Model: ObservableObject {
         }
     }
 
-    func stop() { players?.stop() }
+    func stop() {
+        players?.stop()
+        link.sound.stop()
+    }
 
     func tellAgain() { players?.tell() }
 }
@@ -173,6 +177,7 @@ struct Panel: View {
     @AppStorage(Players.videosKey) private var videos = false
     @AppStorage(Players.laterKey) private var later = 0
     @AppStorage(Usage.key) private var claude = false
+    @AppStorage(Sound.key) private var sound = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -200,6 +205,13 @@ struct Panel: View {
                     Spacer()
                     Toggle(L("동영상도 보내기", "Send videos too"), isOn: $videos).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }.onChange(of: videos) { model.tellAgain() }
+                if Sound.isPossible {
+                    HStack {
+                        Text(L("박자 보내기", "Send the beat"))
+                        Spacer()
+                        Toggle(L("박자 보내기", "Send the beat"), isOn: $sound).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }.onChange(of: sound) { if !sound { link.sound.stop() } }
+                }
                 if Usage.program != nil {
                     HStack {
                         Text(L("Claude 사용량 보내기", "Send Claude usage"))

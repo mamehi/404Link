@@ -10,6 +10,7 @@ A Mac menu bar app that tells an Android hub in the same network which song play
 - 허브의 재생·다음·이전·이동 버튼으로 맥을 조작
 - "전체화면 가사" 버튼으로 허브 화면을 가사로 채우기
 - Claude Code가 있으면 구독 사용량도 허브로 보내기(켜야 보내요). Claude Code의 `/usage`에 물어볼 뿐, 로그인 정보는 읽지도 보내지도 않아요
+- 맥에서 나는 소리의 박자에 맞춰 허브의 가사가 움직이기(켜야 보내요, macOS 14.2 이상). 허브가 가사를 화면 가득 보여 줄 때만 듣고, 녹음하지 않고 세기 숫자만 보내요
 - 아직 안 되는 것: Windows·Linux
 
 ## 만들기

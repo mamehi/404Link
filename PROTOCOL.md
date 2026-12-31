@@ -60,6 +60,8 @@ The session counts from the computer's first signed message on. The computer for
 | `/hub/quiet` | computer | nothing plays |
 | `/hub/lyrics` | computer | show the lyrics over the whole screen |
 | `/hub/usage` | computer | how much of an AI subscription is used: its name `s`, requests in the last day `i`, how many limits `i` (at most 6), then for each `session` or `week` `s`, model `s` (empty: all), percent `i`, end in seconds since 1970 `i` |
+| `/hub/sound/need` | hub | every 2 s while it shows the sound |
+| `/hub/sound` | computer | about 20 times a second until 6 s after the last need: strength of the deepest pitches (40 to 190 Hz) `f` (0 to 128), loudness of 24 bands from deep to high `b` (a byte each, 0 to 100) |
 | `/hub/bye` | computer | |
 | `/hub/song/need` | hub | send song and place again |
 | `/hub/cover/need` | hub | cover id `i`, first missing piece `i` |

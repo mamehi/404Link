@@ -23,7 +23,8 @@ codesign --force --sign - "$framework"
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' > "$plist"
 for pair in CFBundleName=404Link CFBundleIdentifier=io.github.mamehi.404link CFBundleExecutable=404Link CFBundlePackageType=APPL \
     CFBundleShortVersionString=0.1 ATSApplicationFontsPath=. LSMinimumSystemVersion=14.0 \
-    NSLocalNetworkUsageDescription="Finds your hub in this network and tells it which song plays."; do
+    NSLocalNetworkUsageDescription="Finds your hub in this network and tells it which song plays." \
+    NSAudioCaptureUsageDescription="Hears the beat, so that the lyrics on your hub move with it. Nothing is recorded."; do
     plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"
 done
 plutil -insert LSUIElement -bool YES "$plist"
