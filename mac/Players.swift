@@ -13,6 +13,8 @@ final class Players {
     private let changed: (Song?, Place) -> Void
     private var stream: Process?, unread = Data(), known: [String: Any] = [:]
     private var artwork = "", cover: Data?
+    /// The last song. macOS tells of one thing at a time, so a video hides the song that goes on beside it.
+    private var music: [String: Any] = [:], isHidden = false, watch: Timer?
 
     init(changed: @escaping (Song?, Place) -> Void) { self.changed = changed }
 
@@ -42,6 +44,7 @@ final class Players {
 
     /// A button pressed on the hub.
     func press(_ what: String, _ position: Double) {
+        guard !isHidden else { return } // it would reach the video
         let commands = ["play": "0", "pause": "1", "next": "4", "previous": "5"]
         if let command = commands[what] { Self.adapter(["send", command]) }
         if what == "seek" { Self.adapter(["seek", String(Int(max(0, position) * 1_000_000))]) }
@@ -71,16 +74,48 @@ final class Players {
 
     /// Again, after the switch for videos was changed.
     func tell() {
-        guard var song = Self.song(known), !song.album.isEmpty || UserDefaults.standard.bool(forKey: Self.videosKey) else { return changed(nil, Place()) }
-        let picture = known["artworkData"] as? String ?? ""
+        let isVideo = Self.song(known)?.album.isEmpty == true
+        if !isVideo { music = known }
+        isHidden = isVideo && !UserDefaults.standard.bool(forKey: Self.videosKey) && Self.goesOn(music)
+        if isVideo, !music.isEmpty {
+            if watch == nil { watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.lookBehind() } }
+        } else {
+            watch?.invalidate()
+            watch = nil
+        }
+        let shown = isHidden ? music : known
+        guard var song = Self.song(shown), !song.album.isEmpty || UserDefaults.standard.bool(forKey: Self.videosKey) else { return changed(nil, Place()) }
+        let picture = shown["artworkData"] as? String ?? ""
         if picture != artwork {
             artwork = picture
             cover = Data(base64Encoded: picture).flatMap(Self.small)
         }
         song.cover = cover
-        var place = Self.place(known)
+        var place = Self.place(shown)
         place.position -= Double(UserDefaults.standard.integer(forKey: Self.laterKey)) / 10
         changed(song, place)
+    }
+
+    /// Another app is asked how far its song is. Of one browser macOS knows a single tab: there the song is taken to go on to its end.
+    private func lookBehind() {
+        guard let app = Self.app(music), app != Self.app(known) else { return tell() }
+        let pipe = Pipe()
+        guard Self.adapter(["get", "--bundle-id=" + app, "--micros"], output: pipe) != nil else { return }
+        DispatchQueue.global().async { [weak self] in
+            let told = (try? JSONSerialization.jsonObject(with: pipe.fileHandleForReading.readDataToEndOfFile())) as? [[String: Any]]
+            DispatchQueue.main.async {
+                guard let self, let told, self.watch != nil, Self.app(self.music) == app else { return }
+                self.music = told.map { Self.merged([:], $0, isDiff: false) }.first { Self.song($0)?.album.isEmpty == false } ?? [:]
+                self.tell()
+            }
+        }
+    }
+
+    private static func app(_ known: [String: Any]) -> String? { known["parentApplicationBundleIdentifier"] as? String ?? known["bundleIdentifier"] as? String }
+
+    private static func goesOn(_ music: [String: Any]) -> Bool {
+        let place = place(music)
+        return place.playing && song(music).map { place.now < $0.duration } == true
     }
 
     // MARK: What the helper prints
@@ -123,6 +158,19 @@ final class Players {
         let paused = merged(first, ["playing": false, "playbackRate": 0, "elapsedTimeMicros": 20_000_000, "album": NSNull()], isDiff: true)
         precondition(song(paused)?.title == "A" && song(paused)?.album == "" && place(paused).now == 20)
         precondition(song(merged(paused, [:], isDiff: false)) == nil)
+        precondition(goesOn(first) && !goesOn(paused) && !goesOn([:]))
+        precondition(!goesOn(merged(first, ["durationMicros": 14_000_000], isDiff: true)))
+
+        // A video over a song that plays, over one that was paused, and after everything was closed.
+        var told: Song?
+        let players = Players { song, _ in told = song }, isOn = UserDefaults.standard.bool(forKey: videosKey)
+        let video: [String: Any] = ["title": "V", "artist": "W", "playing": true, "bundleIdentifier": "browser"]
+        func now(_ next: [String: Any]) -> String? { players.known = next; players.tell(); return told?.title }
+        precondition(now(first) == "A" && !players.isHidden && players.watch == nil)
+        precondition(now(video) == (isOn ? "V" : "A") && players.isHidden == !isOn && players.watch != nil)
+        precondition(now(merged(first, ["title": "B"], isDiff: true)) == "B" && !players.isHidden && players.watch == nil)
+        precondition(now(merged(first, ["playing": false], isDiff: true)) == "A" && now(video) == (isOn ? "V" : nil))
+        precondition(now([:]) == nil && now(video) == (isOn ? "V" : nil) && players.watch == nil)
         print("Players OK")
     }
 }
