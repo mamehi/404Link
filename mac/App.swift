@@ -26,7 +26,10 @@ struct LinkApp: App {
 
     /// The sign in the menu bar is the opener's, for MenuBarExtra knows no right click; an app of SwiftUI needs a scene all the same.
     var body: some Scene {
-        Settings { EmptyView() }.commands { CommandGroup(replacing: .appSettings) {} }
+        Settings { EmptyView() }.commands {
+            CommandGroup(replacing: .appSettings) {}
+            CommandGroup(replacing: .appInfo) { Button(L("404Link 정보", "About 404Link"), action: opener.about) }
+        }
     }
 }
 
@@ -34,7 +37,7 @@ struct LinkApp: App {
 /// whenever the app is opened, for a new sign in the menu bar alone is easily missed. The app is in the Dock as long as the window is open
 /// and goes on in the menu bar after that.
 final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var window: NSWindow?
+    private var window: NSWindow?, aboutWindow: NSWindow?
     private let sign = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let menu = NSMenu()
@@ -44,6 +47,7 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popover.behavior = .transient
         popover.contentViewController = panel(padding: 16)
         menu.addItem(withTitle: L("창으로 열기", "Open as window"), action: #selector(show), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L("404Link 정보", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: L("404Link 종료", "Quit 404Link"), action: #selector(NSApplication.terminate), keyEquivalent: "")
         sign.button?.image = drawing("mark", height: 11)
@@ -80,6 +84,23 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func panel(padding: Double) -> NSViewController {
         NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(padding))
+    }
+
+    @objc func about() {
+        popover.close()
+        if aboutWindow == nil {
+            let new = NSWindow(contentViewController: NSHostingController(rootView: About().ignoresSafeArea()))
+            new.title = L("404Link 정보", "About 404Link")
+            new.styleMask = [.titled, .closable, .fullSizeContentView]
+            new.titleVisibility = .hidden
+            new.titlebarAppearsTransparent = true
+            new.isMovableByWindowBackground = true
+            new.isReleasedWhenClosed = false
+            new.center()
+            aboutWindow = new
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        aboutWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func show() {
