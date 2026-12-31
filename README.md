@@ -20,6 +20,14 @@ macOS 14 이상과 Xcode가 필요해요.
 
 아이콘은 Icon Composer로 만든 `mac/AppIcon.icon`이에요. 고친 뒤 다시 빌드하면 바뀌어요.
 
-## 다른 사람의 코드
+## 개인정보
 
-재생 정보는 [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)(BSD 3-Clause, Jonas van den Berg와 기여자들)로 읽어요. `mac/mediaremote-adapter`에 라이선스와 함께 들어 있어요. 기호 그림은 [Material Design Icons](https://github.com/Templarian/MaterialDesign)(Apache 2.0)의 것이에요.
+곡 정보는 같은 네트워크에 있는 연결한 허브로만 보내요. 외부 서버로는 아무것도 보내지 않아요. 암호화하지 않으니 같은 네트워크에 있는 사람은 곡 제목을 볼 수 있어요.
+
+## 라이선스
+
+Copyright (C) 2027 mamehi. [GNU GPL 3.0](LICENSE) 또는 그 이후 버전. 어떤 보증도 없어요.
+404Link라는 이름과 로고(`images`, `mac/AppIcon.icon`)는 여기에 들어가지 않아요. 고친 것을 배포할 때는 다른 이름과 로고를 써 주세요.
+
+- [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter): 재생 정보 읽기. BSD 3-Clause, Jonas van den Berg와 기여자들 ([전문](mac/mediaremote-adapter/LICENSE))
+- [Material Design Icons](https://github.com/Templarian/MaterialDesign): 기호 그림. Apache 2.0 ([전문](licenses/Material-Design-Icons-Apache-2.0.txt))

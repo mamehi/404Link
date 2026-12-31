@@ -15,6 +15,7 @@ for name in MediaRemoteAdapter Resources; do ln -sfn "Versions/Current/$name" "$
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.vandenbe.MediaRemoteAdapter</string><key>CFBundleExecutable</key><string>MediaRemoteAdapter</string><key>CFBundlePackageType</key><string>FMWK</string></dict></plist>' > "$in/Resources/Info.plist"
 cp "$vendor/bin/mediaremote-adapter.pl" "$app/Contents/Resources/"
 cp "$here/../images/logo.svg" "$here/../images/mark.svg" "$app/Contents/Resources/"
+cp "$here/../LICENSE" "$here"/../licenses/*.txt "$app/Contents/Resources/"
 cp "$vendor/LICENSE" "$app/Contents/Resources/mediaremote-adapter-LICENSE.txt"
 codesign --force --sign - "$framework"
 

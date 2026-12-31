@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import AppKit
 
 /// What plays on this Mac, in any app or browser. macOS tells it only to its own programs, so its perl loads a helper that prints
