@@ -17,4 +17,4 @@ macOS 14 이상과 Xcode가 필요해요.
 
 처음 켜면 macOS가 로컬 네트워크 접근을 물어봐요. 허용해야 허브를 찾을 수 있어요.
 
-아이콘은 Icon Composer로 만든 `mac/AppIcon.icon`이 있으면 빌드할 때 들어가요.
+아이콘은 Icon Composer로 만든 `mac/AppIcon.icon`이에요. 고친 뒤 다시 빌드하면 바뀌어요.
