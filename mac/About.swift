@@ -17,7 +17,7 @@ struct About: View {
                 license("Material Design Icons", "Apache 2.0", "Material-Design-Icons-Apache-2.0")
                 license("SUITE", "OFL 1.1", "SUITE-OFL-1.1")
             }
-            Text(L("© 2027 mamehi. 보증은 없어요.", "© 2027 mamehi. No warranty.")).foregroundStyle(.secondary)
+            Text("© 2027 mamehi").foregroundStyle(.secondary)
         }.page()
     }
 
