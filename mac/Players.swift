@@ -5,7 +5,7 @@ import AppKit
 /// What plays on this Mac, in any app or browser. macOS tells it only to its own programs, so its perl loads a helper that prints
 /// it (mediaremote-adapter, see its ORIGIN and LICENSE).
 final class Players {
-    /// Things without an album too: videos, streams, podcasts.
+    /// What is not a song too: videos, streams, podcasts.
     static let videosKey = "videos"
     /// How much later the words are to come, in tenths of a second: wireless speakers are behind.
     static let laterKey = "later"
@@ -74,7 +74,7 @@ final class Players {
 
     /// Again, after the switch for videos was changed.
     func tell() {
-        let isVideo = Self.song(known)?.album.isEmpty == true
+        let isVideo = Self.song(known) != nil && !Self.isMusic(known)
         if !isVideo { music = known }
         isHidden = isVideo && !UserDefaults.standard.bool(forKey: Self.videosKey) && Self.goesOn(music)
         if isVideo, !music.isEmpty {
@@ -84,7 +84,7 @@ final class Players {
             watch = nil
         }
         let shown = isHidden ? music : known
-        guard var song = Self.song(shown), !song.album.isEmpty || UserDefaults.standard.bool(forKey: Self.videosKey) else { return changed(nil, Place()) }
+        guard var song = Self.song(shown), Self.isMusic(shown) || UserDefaults.standard.bool(forKey: Self.videosKey) else { return changed(nil, Place()) }
         let picture = shown["artworkData"] as? String ?? ""
         if picture != artwork {
             artwork = picture
@@ -105,13 +105,32 @@ final class Players {
             let told = (try? JSONSerialization.jsonObject(with: pipe.fileHandleForReading.readDataToEndOfFile())) as? [[String: Any]]
             DispatchQueue.main.async {
                 guard let self, let told, self.watch != nil, Self.app(self.music) == app else { return }
-                self.music = told.map { Self.merged([:], $0, isDiff: false) }.first { Self.song($0)?.album.isEmpty == false } ?? [:]
+                self.music = told.map { Self.merged([:], $0, isDiff: false) }.first(where: Self.isMusic) ?? [:]
                 self.tell()
             }
         }
     }
 
     private static func app(_ known: [String: Any]) -> String? { known["parentApplicationBundleIdentifier"] as? String ?? known["bundleIdentifier"] as? String }
+
+    /// Songs do not always name their album. Covers are square, pictures of videos are wide; outside of a browser a singer is enough.
+    private static func isMusic(_ known: [String: Any]) -> Bool {
+        guard let song = song(known) else { return false }
+        if !song.album.isEmpty || known["isMusicApp"] as? Bool == true { return true }
+        guard !song.artist.isEmpty else { return false }
+        if let app = app(known), !browsers.contains(where: app.lowercased().contains) { return true }
+        return isSquare(known["artworkData"] as? String ?? "")
+    }
+
+    private static let browsers = ["safari", "webkit", "chrome", "chromium", "browser", "firefox", "edgemac", "whale", "opera", "vivaldi", "orion", "duckduckgo"]
+
+    private static func isSquare(_ picture: String) -> Bool {
+        guard let data = Data(base64Encoded: picture), let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (about[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let height = (about[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, height > 0
+        else { return false }
+        return abs(width / height - 1) < 0.05
+    }
 
     private static func goesOn(_ music: [String: Any]) -> Bool {
         let place = place(music)
@@ -160,6 +179,16 @@ final class Players {
         precondition(song(merged(paused, [:], isDiff: false)) == nil)
         precondition(goesOn(first) && !goesOn(paused) && !goesOn([:]))
         precondition(!goesOn(merged(first, ["durationMicros": 14_000_000], isDiff: true)))
+
+        // Without an album: by the cover in a browser, by the singer elsewhere.
+        func picture(_ width: Int, _ height: Int) -> String {
+            NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.representation(using: .png, properties: [:])!.base64EncodedString()
+        }
+        let tab: [String: Any] = ["title": "S", "artist": "T", "bundleIdentifier": "com.google.Chrome"]
+        precondition(isMusic(merged(tab, ["artworkData": picture(60, 60)], isDiff: true)) && !isMusic(merged(tab, ["artworkData": picture(64, 36)], isDiff: true)) && !isMusic(tab))
+        precondition(isMusic(merged(tab, ["bundleIdentifier": "org.videolan.vlc"], isDiff: true)) && !isMusic(["title": "S", "bundleIdentifier": "org.videolan.vlc"]))
+        precondition(isMusic(["title": "S", "isMusicApp": true]) && !isMusic([:]))
 
         // A video over a song that plays, over one that was paused, and after everything was closed.
         var told: Song?
