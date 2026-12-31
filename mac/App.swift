@@ -28,18 +28,14 @@ struct LinkApp: App {
 
     /// The sign in the menu bar is the opener's, for MenuBarExtra knows no right click; an app of SwiftUI needs a scene all the same.
     var body: some Scene {
-        Settings { EmptyView() }.commands {
-            CommandGroup(replacing: .appSettings) {}
-            CommandGroup(replacing: .appInfo) { Button(L("404Link에 관하여", "About 404Link"), action: opener.about) }
-        }
+        Settings { EmptyView() }.commands { CommandGroup(replacing: .appSettings) {} }
     }
 }
 
-/// The sign in the menu bar: a click unfolds the panel below it, a right click has a menu to open it as a window. The window also comes
-/// whenever the app is opened, for a new sign in the menu bar alone is easily missed. The app is in the Dock as long as the window is open
-/// and goes on in the menu bar after that.
-final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var window: NSWindow?, aboutWindow: NSWindow?
+/// The sign in the menu bar: a click unfolds the panel below it, a right click has a menu. The panel also unfolds whenever the app is
+/// opened, for a new sign in the menu bar alone is easily missed.
+final class Opener: NSObject, NSApplicationDelegate {
+    private var aboutWindow: NSWindow?
     private let sign = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let menu = NSMenu()
@@ -47,9 +43,8 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         Model.shared.start()
         popover.behavior = .transient
-        popover.contentViewController = panel()
+        popover.contentViewController = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).page())
         menu.addItem(withTitle: L("전체화면 가사", "Full screen lyrics"), action: #selector(showLyrics), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L("창으로 열기", "Open as window"), action: #selector(show), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("404Link에 관하여", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: L("404Link 종료", "Quit 404Link"), action: #selector(NSApplication.terminate), keyEquivalent: "")
@@ -58,17 +53,15 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sign.button?.target = self
         sign.button?.action = #selector(clicked)
         sign.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        show()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: unfold) // the sign has its place in the menu bar only then
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        show()
+        unfold()
         return false
     }
 
     func applicationWillTerminate(_: Notification) { Model.shared.stop() }
-
-    func windowWillClose(_: Notification) { NSApp.setActivationPolicy(.accessory) }
 
     @objc private func showLyrics() { Model.shared.link.showLyrics() }
 
@@ -82,16 +75,17 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if popover.isShown {
             popover.close()
         } else {
-            NSApp.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            unfold()
         }
     }
 
-    private func panel() -> NSViewController {
-        NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).page())
+    private func unfold() {
+        guard let button = sign.button, !popover.isShown else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
-    @objc func about() {
+    @objc private func about() {
         popover.close()
         if aboutWindow == nil {
             let new = NSWindow(contentViewController: NSHostingController(rootView: About()))
@@ -106,22 +100,6 @@ final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         aboutWindow?.makeKeyAndOrderFront(nil)
-    }
-
-    @objc private func show() {
-        popover.close()
-        if window == nil {
-            let new = NSWindow(contentViewController: panel())
-            new.title = "404Link"
-            new.styleMask = [.titled, .closable, .miniaturizable]
-            new.isReleasedWhenClosed = false
-            new.center()
-            new.delegate = self
-            window = new
-        }
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
     }
 }
 
