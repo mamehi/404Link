@@ -50,13 +50,13 @@ Known limit: somebody who can change packets in the network at the very moment o
     to the hub  = HMAC(session, "to hub")
     to computer = HMAC(session, "to computer")
 
-The session counts from the computer's first signed message on. Both sides forget it after 16 s of silence.
+The session counts from the computer's first signed message on. The computer forgets it after 8 s of silence, the hub after 16 s.
 
 | Message | From | Values |
 |---|---|---|
-| `/hub/alive` | computer | every 5 s; the hub answers with the same |
+| `/hub/alive` | computer | every 2 s; the hub answers with the same |
 | `/hub/song` | computer | title `s`, artist `s`, album `s`, length `i`, cover id `i` (0: none), buttons `s` (of `seek,next,previous`) |
-| `/hub/place` | computer | `playing` or `paused` `s`, speed `f`, place in the song `i`; on every change and every 5 s |
+| `/hub/place` | computer | `playing` or `paused` `s`, speed `f`, place in the song `i`; on every change and every 2 s |
 | `/hub/quiet` | computer | nothing plays |
 | `/hub/bye` | computer | |
 | `/hub/song/need` | hub | send song and place again |

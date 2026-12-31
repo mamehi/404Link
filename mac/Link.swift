@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AppKit
 import CryptoKit
-import Foundation
 import Network
 
 struct Song: Equatable {
@@ -26,11 +26,15 @@ final class Link: ObservableObject {
         let name: String, endpoint: NWEndpoint
         var id: String { name }
     }
-    struct Paired: Codable { var id: String, hub: String, key: Data }
+    struct Paired: Codable {
+        var id: String, hub: String, key: Data
+        /// Where it was last, for names are sometimes slow to be found again.
+        var host: String?, port: UInt16?
+    }
     enum Pairing: Equatable { case none, asking, code, checking, wrong(left: Int), closed, failed }
 
     static let suits = ["♠", "♦", "♥", "♣"], codeLength = 4
-    private static let piece = 1200, silent = 16.0, tick = 2.0, alive = 5.0
+    private static let piece = 1200, silent = 8.0, tick = 2.0
 
     @Published private(set) var hubs: [Hub] = []
     @Published private(set) var paired: Paired?
@@ -45,7 +49,7 @@ final class Link: ObservableObject {
     private var connection: NWConnection?, pairConnection: NWConnection?
     private var pairHub: Hub?, pairKeys: P256.KeyAgreement.PrivateKey?, hubKey = Data(), pairKey = Data(), pairCode = ""
     private var nonce = Data(), keyOut: Data?, keyIn = Data(), lastOut: Int64 = 0, lastIn: Int64 = 0
-    private var heard = Date.distantPast, toldAlive = Date.distantPast, greeted = Date.distantPast
+    private var heard = Date.distantPast, greeted = Date.distantPast, tries = 0, isByName = false
     private var song: Song?, place = Place(), sendingCover = 0
 
     init(store: URL) {
@@ -55,6 +59,10 @@ final class Link: ObservableObject {
 
     func start() {
         browse()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.lose()
+            self?.look()
+        }
         Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in self?.look() }
     }
 
@@ -122,15 +130,22 @@ final class Link: ObservableObject {
         guard let paired else { return }
         if isConnected, Date().timeIntervalSince(heard) > Self.silent { lose() }
         if isConnected {
-            guard Date().timeIntervalSince(toldAlive) >= Self.alive else { return }
-            toldAlive = Date()
             send("/hub/alive")
             tellPlace()
             return
         }
-        guard let hub = hubs.first(where: { $0.name == paired.hub }), Date().timeIntervalSince(greeted) >= 1 else { return }
+        guard Date().timeIntervalSince(greeted) >= 1 else { return }
+        // Its name, where it was last, then every other hub: one that was started anew may be called "… (2)". Only the paired one can answer.
+        var places = hubs.filter { $0.name == paired.hub }.map(\.endpoint)
+        let named = places.count
+        if let host = paired.host, let port = paired.port.flatMap(NWEndpoint.Port.init(rawValue:)) { places.append(.hostPort(host: .init(host), port: port)) }
+        places += hubs.filter { $0.name != paired.hub }.map(\.endpoint)
+        guard !places.isEmpty else { return }
         greeted = Date()
-        if connection == nil { connection = open(hub.endpoint) { [weak self] in self?.take($0) } failed: { [weak self] in if self?.connection === $0 { self?.lose() } } }
+        isByName = tries % places.count < named
+        connection?.cancel()
+        connection = open(places[tries % places.count]) { [weak self] in self?.take($0) } failed: { [weak self] in if self?.connection === $0 { self?.lose() } }
+        tries += 1
         nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         connection?.send(content: Osc.sign(paired.key, 0, "/hub/hello", [.text(paired.id), .blob(nonce)]), completion: .idempotent)
     }
@@ -174,7 +189,7 @@ final class Link: ObservableObject {
             look()
             return
         case "/hub/stranger":
-            isStranger = !isConnected
+            if isByName { isStranger = !isConnected }
             return
         case "/hub/welcome":
             guard Osc.isSigned(paired.key, data), let theirs = message.blob(0), message.blob(1) == nonce else { return }
@@ -186,6 +201,11 @@ final class Link: ObservableObject {
             heard = Date()
             isConnected = true
             isStranger = false
+            tries = 0
+            if case .hostPort(let host, let port)? = connection?.currentPath?.remoteEndpoint {
+                let address = "\(host)".components(separatedBy: "%")[0]
+                if address != paired.host || port.rawValue != paired.port { save(Paired(id: paired.id, hub: paired.hub, key: paired.key, host: address, port: port.rawValue)) }
+            }
             send("/hub/alive")
             tellSong()
             tellPlace()
