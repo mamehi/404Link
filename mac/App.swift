@@ -22,14 +22,50 @@ enum Main {
 }
 
 struct LinkApp: App {
-    @StateObject private var model = Model()
+    @NSApplicationDelegateAdaptor private var opener: Opener
 
     var body: some Scene {
         MenuBarExtra {
-            Panel(model: model, link: model.link).frame(width: 300).padding(16)
+            Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(16)
         } label: {
-            Image(nsImage: drawing("mark", height: 11)).opacity(model.link.isConnected ? 1 : 0.5).accessibilityLabel("404Link")
+            Image(nsImage: drawing("mark", height: 11)).accessibilityLabel("404Link")
         }.menuBarExtraStyle(.window)
+    }
+}
+
+/// Shows the panel in a window too whenever the app is opened: a new sign in the menu bar alone is easily missed. The app is in the
+/// Dock as long as the window is open and goes on in the menu bar after that.
+final class Opener: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_: Notification) {
+        Model.shared.start()
+        show()
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        show()
+        return false
+    }
+
+    func applicationWillTerminate(_: Notification) { Model.shared.stop() }
+
+    func windowWillClose(_: Notification) { NSApp.setActivationPolicy(.accessory) }
+
+    private func show() {
+        if window == nil {
+            let content = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).frame(width: 300).padding(24))
+            let new = NSWindow(contentViewController: content)
+            new.title = "404Link"
+            new.styleMask = [.titled, .closable]
+            new.isReleasedWhenClosed = false
+            new.center()
+            new.delegate = self
+            window = new
+        }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -42,23 +78,24 @@ func drawing(_ name: String, height: Double) -> NSImage {
 }
 
 final class Model: ObservableObject {
-    let link: Link
-    @Published private(set) var song: Song?
-    private var players: Players?, watch: Any?
+    static let shared = Model()
 
-    init() {
-        link = Link(store: URL.applicationSupportDirectory.appending(path: "404Link/paired.json"))
-        watch = link.objectWillChange.sink { [weak self] in self?.objectWillChange.send() } // for the picture in the menu bar
+    let link = Link(store: URL.applicationSupportDirectory.appending(path: "404Link/paired.json"))
+    @Published private(set) var song: Song?
+    private var players: Players?
+
+    func start() {
         let players = Players { [weak self] song, place in
             self?.song = song
             self?.link.tell(song, place)
         }
         self.players = players
         link.pressed = players.press
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in players.stop() }
         players.start()
         link.start()
     }
+
+    func stop() { players?.stop() }
 
     func tellAgain() { players?.tell() }
 }
@@ -103,7 +140,7 @@ struct Panel: View {
     private var choose: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("연결할 기기", "Choose a device")).font(.headline)
-            if link.hubs.isEmpty { Text(L("기기에서 설정 > 컴퓨터 연결을 켜 주세요.", "On the device, turn on Settings > Computer.")).font(.callout).foregroundStyle(.secondary) }
+            if link.hubs.isEmpty { Text(L("기기에서 설정 > 컴퓨터 연결을 켜 주세요. 그래도 안 보이면 맥의 시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 404Link를 허용해 주세요.", "On the device, turn on Settings > Computer. Still nothing? Allow 404Link in System Settings > Privacy & Security > Local Network.")).font(.callout).foregroundStyle(.secondary) }
             ForEach(link.hubs) { hub in
                 Button { code = ""; link.pair(hub) } label: { Label(hub.name, systemImage: "display").frame(maxWidth: .infinity, alignment: .leading) }.controlSize(.large)
             }
