@@ -2,6 +2,7 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Korean or English, as the Mac is set.
 func L(_ korean: String, _ english: String) -> String { Locale.preferredLanguages.first?.hasPrefix("ko") == true ? korean : english }
@@ -15,6 +16,7 @@ enum Main {
             Players.check()
             Usage.check()
             Load.check()
+            Apps.check()
             Sound.check()
             Volume.check()
         } else if arguments.count > 2, arguments[1] == "--headless" {
@@ -45,7 +47,7 @@ final class Opener: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         Model.shared.start()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link).page())
+        popover.contentViewController = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link, apps: Model.shared.link.apps, choose: chooseApps).page())
         menu.addItem(withTitle: L("전체화면 가사", "Full screen lyrics"), action: #selector(showLyrics), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("404Link에 관하여", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -64,6 +66,21 @@ final class Opener: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) { Model.shared.stop() }
+
+    /// The panel closes while the apps are chosen and is back after that.
+    private func chooseApps() {
+        popover.close()
+        let chooser = NSOpenPanel()
+        chooser.directoryURL = URL(fileURLWithPath: "/Applications")
+        chooser.allowedContentTypes = [.applicationBundle]
+        chooser.allowsMultipleSelection = true
+        chooser.prompt = L("추가", "Add")
+        NSApp.activate(ignoringOtherApps: true)
+        chooser.begin { [weak self] answer in
+            if answer == .OK { Model.shared.link.apps.add(chooser.urls) }
+            self?.unfold()
+        }
+    }
 
     @objc private func showLyrics() { Model.shared.link.showLyrics() }
 
@@ -153,6 +170,8 @@ final class Model: ObservableObject {
 struct Panel: View {
     @ObservedObject var model: Model
     @ObservedObject var link: Link
+    @ObservedObject var apps: Apps
+    let choose: () -> Void
     @State private var code = ""
     @AppStorage(Players.videosKey) private var videos = false
     @AppStorage(Players.laterKey) private var later = 0
@@ -162,7 +181,7 @@ struct Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Image(nsImage: drawing("logo", height: 40)).accessibilityLabel("404Link")
-            if link.pairing != .none { pairing } else if let paired = link.paired { connected(paired) } else { choose }
+            if link.pairing != .none { pairing } else if let paired = link.paired { connected(paired) } else { devices }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -199,11 +218,37 @@ struct Panel: View {
                         Toggle(L("Claude 사용량 보내기", "Send Claude usage"), isOn: $claude).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }.onChange(of: claude) { model.askUsage() }
                 }
-                HStack {
-                    Text(paired.hub).lineLimit(1)
-                    Spacer()
-                    Button(L("연결 끊기", "Disconnect"), action: link.forget)
-                }
+            }
+            shortcuts
+            HStack {
+                Text(paired.hub).lineLimit(1)
+                Spacer()
+                Button(L("연결 끊기", "Disconnect"), action: link.forget)
+            }
+        }
+    }
+
+    /// The apps that the hub has on its home screen.
+    private var shortcuts: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(L("기기 홈에 둘 앱", "Apps on the device"))
+                Spacer()
+                Button(L("앱 추가", "Add app"), action: choose).disabled(apps.isFull)
+            }
+            if !apps.all.isEmpty {
+                ScrollView {
+                    Rows {
+                        ForEach(apps.all) { one in
+                            HStack(spacing: 8) {
+                                if let icon = apps.icons[one.id].flatMap(NSImage.init(data:)) { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
+                                Text(one.name).lineLimit(1)
+                                Spacer()
+                                Button(L("빼기", "Remove")) { apps.remove(one) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            }.padding(.horizontal, 10).frame(height: 34)
+                        }
+                    }
+                }.frame(height: min(CGFloat(apps.all.count) * 34 + 8, 195)) // five and a half: there is more to scroll to
             }
         }
     }
@@ -222,7 +267,7 @@ struct Panel: View {
         return later > 0 ? L("\(seconds)초 늦게", "\(seconds) s later") : L("\(seconds)초 빠르게", "\(seconds) s earlier")
     }
 
-    private var choose: some View {
+    private var devices: some View {
         VStack(alignment: .leading, spacing: 12) {
             if link.hubs.isEmpty {
                 Heading(title: L("기기를 찾고 있어요", "Looking for a device"), text: L("기기에서 컴퓨터 연결을 켜 주세요. 켰는데도 안 보이면 시스템 설정의 개인정보 보호 및 보안에서 로컬 네트워크를 허용해 주세요.", "Turn on the computer link on the device. Still nothing? Allow 404Link in System Settings, Privacy & Security, Local Network."))

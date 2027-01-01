@@ -52,7 +52,8 @@ final class Link: ObservableObject {
     private var heard = Date.distantPast, greeted = Date.distantPast, tries = 0, isByName = false
     private var song: Song?, place = Place(), usage: Usage.Report?
     private var sendingCover = 0
-    let sound = Sound()
+    let sound = Sound(), apps = Apps()
+    private var ticks = 0
     private let load = Load(), loadQueue = DispatchQueue(label: "load", qos: .utility)
 
     init(store: URL) {
@@ -70,7 +71,9 @@ final class Link: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in
             self?.look()
             self?.tellLoad()
+            self?.tellAppsAgain()
         }
+        apps.changed = { [weak self] in self?.tellApps() }
     }
 
     private func browse() {
@@ -129,6 +132,27 @@ final class Link: ObservableObject {
                                             .int(now.disk.used), .int(now.disk.all), .int(now.received), .int(now.sent),
                                             .int(Load.cores.fast), .int(Load.cores.efficient), .int(Load.gpuCores)])
             }
+        }
+    }
+
+    private func tellApps() {
+        send("/hub/apps", [.int(Int32(apps.all.count))] + apps.all.flatMap { one -> [Osc.Value] in
+            [.int(one.key), .text(String(one.name.prefix(40))), .int(apps.icons[one.id].map(Apps.number) ?? 0)]
+        })
+    }
+
+    /// Now and then, for packets get lost.
+    private func tellAppsAgain() {
+        ticks += 1
+        if ticks % 5 == 0 { tellApps() }
+    }
+
+    /// From this piece on. An icon is so small that all of it goes at once.
+    private func tellIcon(_ id: Int, from first: Int) {
+        guard let icon = apps.icons.values.first(where: { Int(Apps.number($0)) == id }) else { return }
+        let count = (icon.count + Self.piece - 1) / Self.piece
+        for one in max(0, first)..<max(first, count, 0) {
+            send("/hub/app/icon", [.int(Int32(id)), .int(Int32(one)), .int(Int32(count)), .blob(Data(icon.dropFirst(one * Self.piece).prefix(Self.piece)))])
         }
     }
 
@@ -248,6 +272,7 @@ final class Link: ObservableObject {
             tellSong()
             tellPlace()
             tellUsage()
+            tellApps()
             return
         default: break
         }
@@ -257,6 +282,8 @@ final class Link: ObservableObject {
         switch message.address {
         case "/hub/song/need": tellSong(); tellPlace()
         case "/hub/cover/need": tellCover(message.int(0) ?? 0, from: message.int(1) ?? 0)
+        case "/hub/app/need": tellIcon(message.int(0) ?? 0, from: message.int(1) ?? 0)
+        case "/hub/app/open": if let key = message.int(0), let press = message.int(1) { apps.open(key, press: press) }
         case "/hub/sound/need": if place.playing { sound.want() }
         case "/hub/do" where message.text(0) == "volume": if let percent = message.int(1) { Volume.set(percent) }
         case "/hub/do": pressed(message.text(0) ?? "", Double(message.int(1) ?? 0) / 1000)
