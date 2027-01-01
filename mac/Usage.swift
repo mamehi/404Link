@@ -9,7 +9,10 @@ enum Usage {
     static let every = 300.0
 
     struct Meter: Equatable { var kind: String, name: String, percent: Int32, resets: Int32 }
-    struct Report: Equatable { var requests: Int32, meters: [Meter] }
+    /// A habit with a note, or something by its name (`Top MCP servers`) with its kind, and how much of the use it has part in.
+    struct Part: Equatable { var percent: Int32, name: String, more: String }
+    struct Share: Equatable { var period: String, requests: Int32, sessions: Int32, habits: [Part], users: [Part] }
+    struct Report: Equatable { var requests: Int32, meters: [Meter], shares: [Share] = [] }
 
     /// Where Claude Code installs itself, then where Homebrew and npm put it.
     static let program: URL? = [FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
@@ -37,9 +40,31 @@ enum Usage {
             let name = String(found.2 ?? "")
             return Meter(kind: String(found.1), name: found.1 == "session" || name == "all models" ? "" : name, percent: Int32(found.3) ?? 0, resets: reset(String(found.4), now))
         }
-        let requests = text.firstMatch(of: #/(?m)^Last 24h · ([\d,]+) requests/#).flatMap { Int32($0.1.replacing(",", with: "")) }
-        return meters.isEmpty ? nil : Report(requests: requests ?? 0, meters: meters)
+        let shares = shares(text)
+        return meters.isEmpty ? nil : Report(requests: shares.first { $0.period == "day" }?.requests ?? 0, meters: meters, shares: shares)
     }
+
+    /// "What's contributing to your usage?", of the last day and of the last week.
+    private static func shares(_ text: String) -> [Share] {
+        var shares: [Share] = []
+        for line in text.split(separator: "\n") {
+            if let found = line.firstMatch(of: #/^Last (24h|7d) · ([\d,]+) requests?(?: · ([\d,]+) sessions?)?/#) {
+                shares.append(Share(period: found.1 == "24h" ? "day" : "week", requests: number(found.2), sessions: number(found.3 ?? "0"), habits: [], users: []))
+            } else if shares.isEmpty {
+                continue
+            } else if let found = line.firstMatch(of: #/^\s+(\d+)%\s+(.+?)(?: · (.+))?$/#) {
+                if shares[shares.count - 1].habits.count < 6 {
+                    shares[shares.count - 1].habits.append(Part(percent: number(found.1), name: String(found.2.prefix(80)), more: String((found.3 ?? "").prefix(120))))
+                }
+            } else if let found = line.firstMatch(of: #/^\s+Top (.+?): (.+)$/#) {
+                let users = found.2.matches(of: #/([^,]+?) (\d+)%/#).map { Part(percent: number($0.2), name: $0.1.trimmingCharacters(in: .whitespaces).prefix(40).description, more: String(found.1.prefix(40))) }
+                shares[shares.count - 1].users = Array((shares[shares.count - 1].users + users).prefix(6))
+            }
+        }
+        return shares
+    }
+
+    private static func number(_ text: Substring) -> Int32 { Int32(text.replacing(",", with: "")) ?? 0 }
 
     /// In seconds since 1970, 0 when it has not begun. Without a year it is the next such day.
     private static func reset(_ text: String, _ now: Date) -> Int32 {
@@ -69,11 +94,22 @@ enum Usage {
             Current session: 38% used · 2h 26m of 5h · resets Jan 1 at 3:50am (Asia/Seoul)
             Current week (all models): 22% used · day 1 of 7 · resets Jan 7 at 11am (Asia/Seoul)
             Current week (Fable): 0% used · resets Oct 18, 10pm (Asia/Seoul)
-            Last 24h · 1,234 requests
+            Last 24h · 1,234 requests · 13 sessions
+              98%  Review sessions active over many hours · whole sessions with requests in 8 or more separate hours
+              93%  Start fresh when you switch tasks · run /clear
+              Top MCP servers: one 3%, plugin:two:three 1%
+
+            Last 7d · 2773 requests · 52 sessions
+              38%  See what fills your context
             """, now: now)
+        let shares = [Share(period: "day", requests: 1234, sessions: 13,
+                            habits: [Part(percent: 98, name: "Review sessions active over many hours", more: "whole sessions with requests in 8 or more separate hours"),
+                                     Part(percent: 93, name: "Start fresh when you switch tasks", more: "run /clear")],
+                            users: [Part(percent: 3, name: "one", more: "MCP servers"), Part(percent: 1, name: "plugin:two:three", more: "MCP servers")]),
+                      Share(period: "week", requests: 2773, sessions: 52, habits: [Part(percent: 38, name: "See what fills your context", more: "")], users: [])]
         precondition(told == Report(requests: 1234, meters: [Meter(kind: "session", name: "", percent: 38, resets: at("2027-01-01T03:50")),
                                                              Meter(kind: "week", name: "", percent: 22, resets: at("2027-01-07T11:00")),
-                                                             Meter(kind: "week", name: "Fable", percent: 0, resets: at("2027-10-18T22:00"))]), "\(String(describing: told))")
+                                                             Meter(kind: "week", name: "Fable", percent: 0, resets: at("2027-10-18T22:00"))], shares: shares), "\(String(describing: told))")
         precondition(reset("resets 12:30pm (Asia/Seoul)", now) == at("2027-01-01T12:30") && reset("resets 12:30am (Asia/Seoul)", now) == at("2027-01-02T00:30"))
         precondition(reset("resets Jan 5 at 12am (Asia/Seoul)", Date(timeIntervalSince1970: Double(at("2026-12-30T12:00")))) == at("2027-01-05T00:00"))
         precondition(report("Spend limit: 21% used", now: now) == nil && report("Current session: 0% used", now: now)?.meters[0].resets == 0)

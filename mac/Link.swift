@@ -125,6 +125,11 @@ final class Link: ObservableObject {
         guard let usage else { return }
         send("/hub/usage", [.text("Claude"), .int(usage.requests), .int(Int32(usage.meters.count))]
             + usage.meters.flatMap { [.text($0.kind), .text($0.name), .int($0.percent), .int($0.resets)] })
+        for share in usage.shares {
+            send("/hub/usage/share", [.text(share.period), .int(share.requests), .int(share.sessions)] + [share.habits, share.users].flatMap { parts in
+                [.int(Int32(parts.count))] + parts.flatMap { [.int($0.percent), .text($0.name), .text($0.more)] }
+            })
+        }
     }
 
     private func tellLoad() {
