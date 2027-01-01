@@ -7,11 +7,12 @@ A Mac menu bar app that tells an Android hub in the same network which song play
 - 통신: OSC(Open Sound Control), UDP. 내용은 평문이고 서명으로 연결한 컴퓨터만 받아들여요 → [PROTOCOL.md](PROTOCOL.md)
 - 맥의 모든 플레이어와 브라우저. 앨범 정보가 없는 것(동영상 등)은 켜야 보내요
 - 영상과 노래를 같이 틀면 노래를 계속 보내요. 한 브라우저 안에서는 macOS가 하나만 알려 줘서, 그 곡이 끝까지 이어진다고 보고 보내요
-- 허브의 재생·다음·이전·이동 버튼으로 맥을 조작
+- 허브의 재생·다음·이전·이동 버튼과 음량 막대로 맥을 조작
 - "전체화면 가사" 버튼으로 허브 화면을 가사로 채우기
 - Claude Code가 있으면 구독 사용량도 허브로 보내기(켜야 보내요). Claude Code의 `/usage`에 물어볼 뿐, 로그인 정보는 읽지도 보내지도 않아요
 - 맥에서 나는 소리의 박자에 맞춰 허브의 가사가 움직이기(켜야 보내요, macOS 14.2 이상). 허브가 가사를 화면 가득 보여 줄 때만 듣고, 녹음하지 않고 세기 숫자만 보내요
 - 아직 안 되는 것: Windows·Linux
+- 허브 앱은 여기에 없어요. [PROTOCOL.md](PROTOCOL.md)대로 만들면 어떤 기기든 허브가 될 수 있어요
 
 ## 만들기
 
