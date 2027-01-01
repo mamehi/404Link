@@ -14,6 +14,7 @@ enum Main {
             Osc.check()
             Players.check()
             Usage.check()
+            Load.check()
             Sound.check()
             Volume.check()
         } else if arguments.count > 2, arguments[1] == "--headless" {

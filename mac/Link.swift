@@ -53,6 +53,7 @@ final class Link: ObservableObject {
     private var song: Song?, place = Place(), usage: Usage.Report?
     private var sendingCover = 0
     let sound = Sound()
+    private let load = Load(), loadQueue = DispatchQueue(label: "load", qos: .utility)
 
     init(store: URL) {
         self.store = store
@@ -66,7 +67,10 @@ final class Link: ObservableObject {
             self?.lose()
             self?.look()
         }
-        Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in self?.look() }
+        Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in
+            self?.look()
+            self?.tellLoad()
+        }
     }
 
     private func browse() {
@@ -114,6 +118,18 @@ final class Link: ObservableObject {
         guard let usage else { return }
         send("/hub/usage", [.text("Claude"), .int(usage.requests), .int(Int32(usage.meters.count))]
             + usage.meters.flatMap { [.text($0.kind), .text($0.name), .int($0.percent), .int($0.resets)] })
+    }
+
+    private func tellLoad() {
+        guard isConnected else { return }
+        loadQueue.async { [weak self] in
+            guard let self, let now = load.report() else { return }
+            DispatchQueue.main.async {
+                self.send("/hub/computer", [.text(self.cut(now.name)), .int(now.cpu), .int(now.gpu), .int(now.memory.used), .int(now.memory.all),
+                                            .int(now.disk.used), .int(now.disk.all), .int(now.received), .int(now.sent),
+                                            .int(Load.cores.fast), .int(Load.cores.efficient), .int(Load.gpuCores)])
+            }
+        }
     }
 
     private func tellSong() {
