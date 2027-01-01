@@ -56,7 +56,7 @@ The session counts from the computer's first signed message on. The computer for
 |---|---|---|
 | `/hub/alive` | computer | every 2 s; the hub answers with the same |
 | `/hub/song` | computer | title `s`, artist `s`, album `s`, length `i`, cover id `i` (0: none), buttons `s` (of `seek,next,previous`) |
-| `/hub/place` | computer | `playing` or `paused` `s`, speed `f`, place in the song `i`; on every change and every 2 s |
+| `/hub/place` | computer | `playing` or `paused` `s`, speed `f`, place in the song `i`, volume of the computer `i` (0 to 100, -1: it can't be changed; older computers leave it out); on every change and every 2 s |
 | `/hub/quiet` | computer | nothing plays |
 | `/hub/lyrics` | computer | show the lyrics over the whole screen |
 | `/hub/usage` | computer | how much of an AI subscription is used: its name `s`, requests in the last day `i`, how many limits `i` (at most 6), then for each `session` or `week` `s`, model `s` (empty: all), percent `i`, end in seconds since 1970 `i` |
@@ -66,4 +66,4 @@ The session counts from the computer's first signed message on. The computer for
 | `/hub/song/need` | hub | send song and place again |
 | `/hub/cover/need` | hub | cover id `i`, first missing piece `i` |
 | `/hub/cover` | computer | cover id `i`, piece `i`, number of pieces `i`, up to 1200 bytes of the JPEG `b` (at most 500 pieces, 1280 px) |
-| `/hub/do` | hub | `play`, `pause`, `next`, `previous` or `seek` `s`, where to `i` (only for `seek`) |
+| `/hub/do` | hub | `play`, `pause`, `next`, `previous`, `seek` or `volume` `s`, where to `i` (only for `seek`) or how loud (only for `volume`, 0 to 100) |

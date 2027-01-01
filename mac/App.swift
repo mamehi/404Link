@@ -15,6 +15,7 @@ enum Main {
             Players.check()
             Usage.check()
             Sound.check()
+            Volume.check()
         } else if arguments.count > 2, arguments[1] == "--headless" {
             Headless.run(store: URL(fileURLWithPath: arguments[2]), code: arguments.count > 3 ? arguments[3] : nil)
         } else {

@@ -124,7 +124,7 @@ final class Link: ObservableObject {
 
     private func tellPlace() {
         guard song != nil else { return }
-        send("/hub/place", [.text(place.playing ? "playing" : "paused"), .float(Float(place.speed)), .int(millis(place.now))])
+        send("/hub/place", [.text(place.playing ? "playing" : "paused"), .float(Float(place.speed)), .int(millis(place.now)), .int(Volume.now)])
     }
 
     /// From this piece on, a few at a time: all at once some would get lost.
@@ -242,6 +242,7 @@ final class Link: ObservableObject {
         case "/hub/song/need": tellSong(); tellPlace()
         case "/hub/cover/need": tellCover(message.int(0) ?? 0, from: message.int(1) ?? 0)
         case "/hub/sound/need": if place.playing { sound.want() }
+        case "/hub/do" where message.text(0) == "volume": if let percent = message.int(1) { Volume.set(percent) }
         case "/hub/do": pressed(message.text(0) ?? "", Double(message.int(1) ?? 0) / 1000)
         default: break
         }
