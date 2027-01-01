@@ -3,15 +3,16 @@
 import AppKit
 import CryptoKit
 
-/// The apps of this Mac that the hub has on its home screen, as they were chosen here. Only these can be opened from there.
+/// The apps and controls of this Mac that the hub has on its home screen, as they were chosen here. Only these can be used from there.
 final class Apps: ObservableObject {
     struct One: Codable, Equatable, Identifiable {
-        /// The bundle identifier, or the path of an app without one.
+        /// The bundle identifier, the path of an app without one, or that of a control.
         let id: String, name: String, path: String
-        var key: Int32 { Apps.number(Data(id.utf8)) }
+        var control: Control? { Control(id: id) }
+        var key: Int32 { control?.rawValue ?? Apps.number(Data(id.utf8)) }
     }
 
-    static let most = 12
+    static let most = 18
     private static let store = "apps", side = 96
 
     @Published private(set) var all: [One] = []
@@ -35,18 +36,25 @@ final class Apps: ObservableObject {
         save(Self.joined(all, new))
     }
 
+    func add(_ control: Control) { save(Self.joined(all, [One(id: control.id, name: control.name, path: "")])) }
+
+    func has(_ control: Control) -> Bool { all.contains { $0.id == control.id } }
+
     func remove(_ one: One) { save(all.filter { $0.id != one.id }) }
 
     /// The hub tells every press a few times, for packets get lost; the same one counts once.
-    func open(_ key: Int, press: Int) {
-        guard press != lastPress, let one = all.first(where: { Int($0.key) == key }), let url = place(one) else { return }
+    func open(_ key: Int, press: Int, choice: Int) {
+        guard press != lastPress, let one = all.first(where: { Int($0.key) == key }) else { return }
         lastPress = press
+        if let control = one.control { return control.press(Int32(truncatingIfNeeded: choice)) }
+        guard let url = place(one) else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Where it is now; an app may have been moved since it was chosen.
     private func place(_ one: One) -> URL? {
-        FileManager.default.fileExists(atPath: one.path) ? URL(fileURLWithPath: one.path) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: one.id)
+        if one.control != nil { return nil }
+        return FileManager.default.fileExists(atPath: one.path) ? URL(fileURLWithPath: one.path) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: one.id)
     }
 
     private func save(_ new: [One]) {
@@ -86,7 +94,7 @@ final class Apps: ObservableObject {
     }
 
     static func check() {
-        let some = (0..<20).map { One(id: "app.\($0)", name: "\($0)", path: "/\($0)") }
+        let some = (0..<30).map { One(id: "app.\($0)", name: "\($0)", path: "/\($0)") }
         precondition(joined(Array(some[0..<2]), Array(some[1..<3])).map(\.name) == ["0", "1", "2"])
         precondition(joined([], some).count == most)
         precondition(Set(some.map(\.key)).count == some.count)

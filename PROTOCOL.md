@@ -61,10 +61,11 @@ The session counts from the computer's first signed message on. The computer for
 | `/hub/lyrics` | computer | show the lyrics over the whole screen |
 | `/hub/usage` | computer | how much of an AI subscription is used: its name `s`, requests in the last day `i`, how many limits `i` (at most 6), then for each `session` or `week` `s`, model `s` (empty: all), percent `i`, end in seconds since 1970 `i` |
 | `/hub/computer` | computer | every 2 s, how busy it is: its name `s`, CPU in percent `i`, GPU in percent `i` (-1: unknown), memory in use and in all in MB `i` `i`, disk in use and in all in GB `i` `i`, received and sent in KB a second `i` `i`, fast and efficient cores `i` `i` (0 efficient ones: all alike), GPU cores `i` (0: unknown) |
-| `/hub/apps` | computer | the apps that were chosen there for the home screen of the hub, on every change and every 10 s: how many `i` (at most 12), then for each its key `i`, name `s` and icon id `i` (0: none) |
+| `/hub/apps` | computer | the apps and controls that were chosen there for the home screen of the hub, on every change and every 10 s: how many `i` (at most 18), then for each its key `i`, name `s` and icon id `i` (0: none). Controls have the keys 1 mute, 2 mute the microphone, 3 lock the screen, 4 sleep, 5 show the desktop, 6 choose where the sound comes out |
+| `/hub/controls` | computer | with a control among them, every 2 s and after each use: muted `i`, microphone muted `i` (1, 0, or -1: it can't be), key of the output that is used `i`, how many outputs `i` (at most 10), then for each its key `i` and name `s` |
 | `/hub/app/need` | hub | icon id `i`, first missing piece `i` |
 | `/hub/app/icon` | computer | icon id `i`, piece `i`, number of pieces `i`, up to 1200 bytes of the PNG `b` (at most 50 pieces, 96 px) |
-| `/hub/app/open` | hub | open the app with this key `i`; the number of this press `i`. The hub sends it three times, the computer opens the app once, and only one of those it told |
+| `/hub/app/open` | hub | open the app or use the control with this key `i`; the number of this press `i`; for control 6 the key of the output, otherwise 0 `i`. The hub sends it three times, the computer does it once, and only what it told of |
 | `/hub/sound/need` | hub | every 2 s while it shows the sound |
 | `/hub/sound` | computer | about 20 times a second until 6 s after the last need: strength of the deepest pitches (40 to 190 Hz) `f` (0 to 128), loudness of 24 bands from deep to high `b` (a byte each, 0 to 100) |
 | `/hub/bye` | computer | |

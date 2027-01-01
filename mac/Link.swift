@@ -72,8 +72,12 @@ final class Link: ObservableObject {
             self?.look()
             self?.tellLoad()
             self?.tellAppsAgain()
+            self?.tellControls()
         }
-        apps.changed = { [weak self] in self?.tellApps() }
+        apps.changed = { [weak self] in
+            self?.tellApps()
+            self?.tellControls()
+        }
     }
 
     private func browse() {
@@ -137,8 +141,13 @@ final class Link: ObservableObject {
 
     private func tellApps() {
         send("/hub/apps", [.int(Int32(apps.all.count))] + apps.all.flatMap { one -> [Osc.Value] in
-            [.int(one.key), .text(String(one.name.prefix(40))), .int(apps.icons[one.id].map(Apps.number) ?? 0)]
+            [.int(one.key), .text(String(one.name.prefix(24))), .int(apps.icons[one.id].map(Apps.number) ?? 0)]
         })
+    }
+
+    /// What is muted and where the sound comes out, for the hub to show on its controls.
+    private func tellControls() {
+        if apps.all.contains(where: { $0.control != nil }) { send("/hub/controls", Control.state) }
     }
 
     /// Now and then, for packets get lost.
@@ -273,6 +282,7 @@ final class Link: ObservableObject {
             tellPlace()
             tellUsage()
             tellApps()
+            tellControls()
             return
         default: break
         }
@@ -283,7 +293,10 @@ final class Link: ObservableObject {
         case "/hub/song/need": tellSong(); tellPlace()
         case "/hub/cover/need": tellCover(message.int(0) ?? 0, from: message.int(1) ?? 0)
         case "/hub/app/need": tellIcon(message.int(0) ?? 0, from: message.int(1) ?? 0)
-        case "/hub/app/open": if let key = message.int(0), let press = message.int(1) { apps.open(key, press: press) }
+        case "/hub/app/open": if let key = message.int(0), let press = message.int(1) { 
+            apps.open(key, press: press, choice: message.int(2) ?? 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.tellControls() } // it takes a moment
+        }
         case "/hub/sound/need": if place.playing { sound.want() }
         case "/hub/do" where message.text(0) == "volume": if let percent = message.int(1) { Volume.set(percent) }
         case "/hub/do": pressed(message.text(0) ?? "", Double(message.int(1) ?? 0) / 1000)

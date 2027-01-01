@@ -17,6 +17,7 @@ enum Main {
             Usage.check()
             Load.check()
             Apps.check()
+            Control.check()
             Sound.check()
             Volume.check()
         } else if arguments.count > 2, arguments[1] == "--headless" {
@@ -228,19 +229,26 @@ struct Panel: View {
         }
     }
 
-    /// The apps that the hub has on its home screen.
+    /// The apps and controls that the hub has on its home screen.
     private var shortcuts: some View {
         VStack(spacing: 8) {
             HStack {
-                Text(L("기기 홈에 둘 앱", "Apps on the device"))
+                Text(L("기기 홈 화면", "Home screen of the device"))
                 Spacer()
-                Button(L("앱 추가", "Add app"), action: choose).disabled(apps.isFull)
+                Menu(L("추가", "Add")) {
+                    Button(L("앱…", "Apps…"), action: choose)
+                    Divider()
+                    ForEach(Control.allCases.filter { !apps.has($0) }, id: \.self) { one in
+                        Button { apps.add(one) } label: { Label(one.name, systemImage: one.symbol) }
+                    }
+                }.fixedSize().disabled(apps.isFull)
             }
             if !apps.all.isEmpty {
                 ScrollView {
                     Rows {
                         ForEach(apps.all) { one in
                             HStack(spacing: 8) {
+                                if let control = one.control { Image(systemName: control.symbol).frame(width: 20, height: 20).accessibilityHidden(true) }
                                 if let icon = apps.icons[one.id].flatMap(NSImage.init(data:)) { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
                                 Text(one.name).lineLimit(1)
                                 Spacer()
