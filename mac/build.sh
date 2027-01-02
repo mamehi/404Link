@@ -28,6 +28,7 @@ for pair in CFBundleName=404Link CFBundleIdentifier=io.github.mamehi.404link CFB
     plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"
 done
 plutil -insert LSUIElement -bool YES "$plist"
+plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking": true}' "$plist"
 plutil -insert CFBundleLocalizations -json '["en", "ko"]' "$plist"
 plutil -insert NSBonjourServices -json '["_osc._udp"]' "$plist"
 if [ -d "$here/AppIcon.icon" ]; then # made with Icon Composer

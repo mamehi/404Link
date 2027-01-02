@@ -17,6 +17,7 @@ enum Main {
             Usage.check()
             Load.check()
             Apps.check()
+            Backups.check()
             Control.check()
             Sound.check()
             Volume.check()
@@ -48,7 +49,7 @@ final class Opener: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         Model.shared.start()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link, apps: Model.shared.link.apps, choose: chooseApps).page())
+        popover.contentViewController = NSHostingController(rootView: Panel(model: .shared, link: Model.shared.link, apps: Model.shared.link.apps, backups: Model.shared.link.backups, choose: chooseApps).page())
         menu.addItem(withTitle: L("전체화면 가사", "Full screen lyrics"), action: #selector(showLyrics), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("404Link에 관하여", "About 404Link"), action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -172,6 +173,7 @@ struct Panel: View {
     @ObservedObject var model: Model
     @ObservedObject var link: Link
     @ObservedObject var apps: Apps
+    @ObservedObject var backups: Backups
     let choose: () -> Void
     @State private var code = ""
     @AppStorage(Players.videosKey) private var videos = false
@@ -221,6 +223,13 @@ struct Panel: View {
                 }
             }
             shortcuts
+            if !backups.isEmpty {
+                HStack {
+                    Text(L("기기 백업", "Backups of the device"))
+                    Spacer()
+                    Button(L("Finder에서 보기", "Show in Finder"), action: backups.show)
+                }
+            }
             HStack {
                 Text(paired.hub).lineLimit(1)
                 Spacer()

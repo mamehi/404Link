@@ -9,15 +9,15 @@ final class Load {
     struct Report: Equatable {
         var name = "", cpu: Int32 = 0, gpu: Int32 = -1 // -1: it does not tell
         var memory: (used: Int32, all: Int32) = (0, 0), disk: (used: Int32, all: Int32) = (0, 0) // MB, GB
-        var received: Int32 = 0, sent: Int32 = 0 // KB a second
+        var received: Int32 = 0, sent: Int32 = 0, read: Int32 = 0, written: Int32 = 0 // KB a second
 
         static func == (one: Report, other: Report) -> Bool {
             one.name == other.name && one.cpu == other.cpu && one.gpu == other.gpu && one.memory == other.memory && one.disk == other.disk
-                && one.received == other.received && one.sent == other.sent
+                && one.received == other.received && one.sent == other.sent && one.read == other.read && one.written == other.written
         }
     }
     struct Ticks { var busy: UInt64, all: UInt64 }
-    struct Bytes { var received: UInt64, sent: UInt64, at: Double }
+    struct Bytes { var received: UInt64, sent: UInt64, at: Double, read: UInt64 = 0, written: UInt64 = 0 }
 
     /// Fast ones and efficient ones; all in the first where they are alike.
     static let cores: (fast: Int32, efficient: Int32) = {
@@ -33,11 +33,16 @@ final class Load {
         let before = (ticks, bytes)
         ticks = Self.ticks()
         bytes = Self.bytes()
+        let drives = Self.drives()
+        bytes?.read = drives.read
+        bytes?.written = drives.written
         guard let old = before.0, let new = ticks, let from = before.1, let to = bytes else { return nil }
         var report = Report(name: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac", cpu: Self.percent(old, new), memory: Self.memory(), disk: Self.disk())
         if let used = (Self.gpu()["PerformanceStatistics"] as? [String: Any])?["Device Utilization %"] as? Int32 { report.gpu = max(0, min(100, used)) }
         report.received = Self.rate(from.received, to.received, to.at - from.at)
         report.sent = Self.rate(from.sent, to.sent, to.at - from.at)
+        report.read = Self.rate(from.read, to.read, to.at - from.at)
+        report.written = Self.rate(from.written, to.written, to.at - from.at)
         return report
     }
 
@@ -86,6 +91,23 @@ final class Load {
         return (Int32(max(0, Int64(all) - free) / 1_000_000_000), Int32(all / 1_000_000_000))
     }
 
+    /// Bytes from and to all drives, those of disk images left out: they are on one of the others.
+    private static func drives() -> (read: UInt64, written: UInt64) {
+        var found: io_iterator_t = 0, sum: (read: UInt64, written: UInt64) = (0, 0)
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &found) == KERN_SUCCESS else { return sum }
+        defer { IOObjectRelease(found) }
+        while case let one = IOIteratorNext(found), one != 0 {
+            defer { IOObjectRelease(one) }
+            let way = IORegistryEntrySearchCFProperty(one, kIOServicePlane, "Protocol Characteristics" as CFString, kCFAllocatorDefault,
+                                                      IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? [String: Any]
+            if way?["Physical Interconnect"] as? String == "Virtual Interface" { continue }
+            let counts = IORegistryEntryCreateCFProperty(one, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+            sum.read += (counts?["Bytes (Read)"] as? NSNumber)?.uint64Value ?? 0
+            sum.written += (counts?["Bytes (Write)"] as? NSNumber)?.uint64Value ?? 0
+        }
+        return sum
+    }
+
     private static func gpu() -> [String: Any] {
         let found = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
         defer { IOObjectRelease(found) }
@@ -123,6 +145,7 @@ final class Load {
     static func check() {
         precondition(percent(Ticks(busy: 10, all: 100), Ticks(busy: 48, all: 200)) == 38 && percent(Ticks(busy: 9, all: 9), Ticks(busy: 1, all: 2)) == 0)
         precondition(rate(1_000_000, 5_000_000, 2) == 2000 && rate(5, 1, 2) == 0 && rate(0, .max, 1) == .max)
+        precondition(drives().read > 0)
         let load = Load()
         precondition(load.report() == nil)
         usleep(200_000)

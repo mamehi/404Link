@@ -52,12 +52,13 @@ final class Link: ObservableObject {
     private var heard = Date.distantPast, greeted = Date.distantPast, tries = 0, isByName = false
     private var song: Song?, place = Place(), usage: Usage.Report?
     private var sendingCover = 0
-    let sound = Sound(), apps = Apps()
+    let sound = Sound(), apps = Apps(), backups: Backups
     private var ticks = 0
     private let load = Load(), loadQueue = DispatchQueue(label: "load", qos: .utility)
 
     init(store: URL) {
         self.store = store
+        backups = Backups(root: store.deletingLastPathComponent().appending(path: "Backups"))
         paired = (try? Data(contentsOf: store)).flatMap { try? JSONDecoder().decode(Paired.self, from: $0) }
     }
 
@@ -139,7 +140,7 @@ final class Link: ObservableObject {
             DispatchQueue.main.async {
                 self.send("/hub/computer", [.text(self.cut(now.name)), .int(now.cpu), .int(now.gpu), .int(now.memory.used), .int(now.memory.all),
                                             .int(now.disk.used), .int(now.disk.all), .int(now.received), .int(now.sent),
-                                            .int(Load.cores.fast), .int(Load.cores.efficient), .int(Load.gpuCores)])
+                                            .int(Load.cores.fast), .int(Load.cores.efficient), .int(Load.gpuCores), .int(now.read), .int(now.written)])
             }
         }
     }
@@ -302,11 +303,28 @@ final class Link: ObservableObject {
             apps.open(key, press: press, choice: message.int(2) ?? 0)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.tellControls() } // it takes a moment
         }
+        case "/hub/backup":
+            guard let name = message.text(0), let at = place(message.int(1), message.text(2)), let size = message.int(3), let sum = message.blob(4) else { return }
+            backups.fetch(name, size: size, sum: sum, hub: paired.hub, from: at.url) { [weak self] in self?.send("/hub/backup/kept", [.text(name)]) }
+        case "/hub/backup/list":
+            let names = backups.all().prefix(Backups.most).map(\.lastPathComponent.precomposedStringWithCanonicalMapping) // the disk may take letters apart
+            send("/hub/backup/all", [.int(Int32(names.count))] + names.map { .text($0) })
+        case "/hub/backup/give":
+            guard let name = message.text(0), let at = place(message.int(1), message.text(2)) else { return }
+            backups.give(name, to: at.url, origin: at.origin)
         case "/hub/sound/need": if place.playing { sound.want() }
         case "/hub/do" where message.text(0) == "volume": if let percent = message.int(1) { Volume.set(percent) }
         case "/hub/do": pressed(message.text(0) ?? "", Double(message.int(1) ?? 0) / 1000)
         default: break
         }
+    }
+
+    /// Where the hub gives or takes one file: always the hub itself, whatever the message says.
+    private func place(_ port: Int?, _ secret: String?) -> (url: URL, origin: String)? {
+        guard let port, (1...65535).contains(port), let secret, secret.allSatisfy(\.isHexDigit),
+              case .hostPort(let host, _)? = connection?.currentPath?.remoteEndpoint else { return nil }
+        let origin = "http://\("\(host)".components(separatedBy: "%")[0]):\(port)"
+        return URL(string: origin + "/" + secret).map { ($0, origin) }
     }
 
     // MARK: Pairing
