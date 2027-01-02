@@ -61,7 +61,7 @@ The session counts from the computer's first signed message on. The computer for
 | `/hub/lyrics` | computer | show the lyrics over the whole screen |
 | `/hub/usage` | computer | how much of an AI subscription is used: its name `s`, requests in the last day `i`, how many limits `i` (at most 6), then for each `session` or `week` `s`, model `s` (empty: all), percent `i`, end in seconds since 1970 `i` |
 | `/hub/usage/share` | computer | after `/hub/usage`, for the last day and the last week, what it was used for (approximate, the shares overlap): `day` or `week` `s`, requests `i`, sessions `i`, how many habits `i` (at most 6), then for each percent `i`, name `s` and note `s` (both as Claude Code words them), how many users `i` (at most 6), then for each percent `i`, name `s` and kind `s` (such as `MCP servers`) |
-| `/hub/computer` | computer | every 2 s, how busy it is: its name `s`, CPU in percent `i`, GPU in percent `i` (-1: unknown), memory in use and in all in MB `i` `i`, disk in use and in all in GB `i` `i`, received and sent in KB a second `i` `i`, fast and efficient cores `i` `i` (0 efficient ones: all alike), GPU cores `i` (0: unknown) |
+| `/hub/computer` | computer | every 2 s, how busy it is: its name `s`, CPU in percent `i`, GPU in percent `i` (-1: unknown), memory in use and in all in MB `i` `i`, disk in use and in all in GB `i` `i`, received and sent in KB a second `i` `i`, fast and efficient cores `i` `i` (0 efficient ones: all alike), GPU cores `i` (0: unknown), read from and written to the drives in KB a second `i` `i` (older computers leave them out) |
 | `/hub/apps` | computer | the apps and controls that were chosen there for the home screen of the hub, on every change and every 10 s: how many `i` (at most 18), then for each its key `i`, name `s` and icon id `i` (0: none). Controls have the keys 1 mute, 2 mute the microphone, 3 lock the screen, 4 sleep, 5 show the desktop, 6 choose where the sound comes out |
 | `/hub/controls` | computer | with a control among them, every 2 s and after each use: muted `i`, microphone muted `i` (1, 0, or -1: it can't be), key of the output that is used `i`, how many outputs `i` (at most 10), then for each its key `i` and name `s` |
 | `/hub/app/need` | hub | icon id `i`, first missing piece `i` |
@@ -69,6 +69,11 @@ The session counts from the computer's first signed message on. The computer for
 | `/hub/app/open` | hub | open the app or use the control with this key `i`; the number of this press `i`; for control 6 the key of the output, otherwise 0 `i`. The hub sends it three times, the computer does it once, and only what it told of |
 | `/hub/sound/need` | hub | every 2 s while it shows the sound |
 | `/hub/sound` | computer | about 20 times a second until 6 s after the last need: strength of the deepest pitches (40 to 190 Hz) `f` (0 to 128), loudness of 24 bands from deep to high `b` (a byte each, 0 to 100) |
+| `/hub/backup` | hub | a locked backup to keep, every 2 s until it is kept (at most 15 times): its name `s`, and where the computer gets it with HTTP from the address of the hub: port `i`, path `s` (hex digits, for this file only); size in bytes `i` (at most 64 MB), its SHA-256 `b` |
+| `/hub/backup/kept` | computer | the backup with this name `s` is kept; the computer has the last 7 of each hub |
+| `/hub/backup/list` | hub | ask for the backups that are kept |
+| `/hub/backup/all` | computer | how many `i` (at most 14), then the name of each `s`, the newest first |
+| `/hub/backup/give` | hub | bring back the backup with this name `s`: the computer sends it with HTTP POST to the hub, port `i`, path `s` |
 | `/hub/bye` | computer | |
 | `/hub/song/need` | hub | send song and place again |
 | `/hub/cover/need` | hub | cover id `i`, first missing piece `i` |
